@@ -5,5 +5,8 @@ export default {
     compatibilityDate: "2026-12-27",
     domains: ["unmaskfilm.com", "www.unmaskfilm.com"],
     workersDev: false,
+    assets: {
+      notFoundHandling: "404-page",
+    },
   },
 };

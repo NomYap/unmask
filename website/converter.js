@@ -25,6 +25,13 @@
     return x <= 0.0031308 ? (12.92 * x) : (1.055 * Math.pow(x, 1.0 / 2.4) - 0.055);
   }
 
+  function linToExtendedSrgb(c) {
+    if (!Number.isFinite(c)) return 0.0;
+    const a = Math.abs(c);
+    const v = a <= 0.0031308 ? (12.92 * a) : (1.055 * Math.pow(a, 1.0 / 2.4) - 0.055);
+    return c < 0 ? -v : v;
+  }
+
   function srgbLinToRec2020(r, g, b) {
     return [
       0.6274040 * r + 0.3292820 * g + 0.0433136 * b,
@@ -365,6 +372,101 @@
       saturation: 0.0,
       flipHorizontal: false,
       rotationQuarterTurns: 0,
+    };
+  }
+
+  function isLikelyOrangeC41(s) {
+    return !!s && s.baseR > s.baseB * 1.6 && s.baseR > s.baseG * 1.05;
+  }
+
+  function isLikelyNeutralBW(s) {
+    return !!s && s.baseR < s.baseB * 1.35 && s.baseG < s.baseB * 1.25 && s.medianR < s.medianB * 1.35;
+  }
+
+  // Exact port of RollAnalyzer.analyzeRoll (accepts stats[] or { frameStats, recipe }[])
+  function analyzeRoll(statsOrItems) {
+    const empty = { logBalanceR: 0, logBalanceB: 0, baseR: 1.0, baseG: 0.913, baseB: 0.503, frameCount: 0 };
+    if (!Array.isArray(statsOrItems) || statsOrItems.length === 0) return empty;
+
+    let allStats;
+    if (statsOrItems[0] && statsOrItems[0].frameStats) {
+      const colorItems = statsOrItems.filter((it) => it && it.frameStats && (!it.recipe || it.recipe.conversionModel !== 2));
+      const src = colorItems.length >= 2 ? colorItems : statsOrItems;
+      allStats = src.map((it) => it && it.frameStats).filter(Boolean);
+    } else {
+      allStats = statsOrItems.filter(Boolean);
+    }
+
+    const validAll = allStats.filter((s) =>
+      Number.isFinite(s.medianR) && Number.isFinite(s.medianG) && Number.isFinite(s.medianB) &&
+      Number.isFinite(s.baseR) && Number.isFinite(s.baseG) && Number.isFinite(s.baseB) &&
+      s.medianR > 1e-5 && s.medianG > 1e-5 && s.medianB > 1e-5
+    );
+    const unclipped = validAll.filter((s) => s.redUnclippedRatio > 0.5);
+    const basePool = unclipped.length ? unclipped : validAll;
+    const c41Only = basePool.filter(isLikelyOrangeC41);
+    const pool = c41Only.length >= 2 ? c41Only : basePool;
+
+    if (pool.length === 0) return empty;
+
+    const poolIsNeutralBW = c41Only.length === 0 && pool.every(isNeutralSilverBW);
+    const eR = poolIsNeutralBW ? EXP_G : EXP_R;
+    const eB = poolIsNeutralBW ? EXP_G : EXP_B;
+
+    const uR = [], uB = [], bR = [], bG = [], bB = [];
+    for (let i = 0; i < pool.length; i++) {
+      const s = pool[i];
+      const lg = Math.log(s.medianG);
+      uR.push(eR * Math.log(s.medianR) - EXP_G * lg);
+      uB.push(eB * Math.log(s.medianB) - EXP_G * lg);
+      bR.push(s.baseR);
+      bG.push(s.baseG);
+      bB.push(s.baseB);
+    }
+
+    return {
+      logBalanceR: percentile(uR, 50.0),
+      logBalanceB: percentile(uB, 50.0),
+      baseR: Math.max(percentile(bR, 50.0), 0.001),
+      baseG: Math.max(percentile(bG, 50.0), 0.001),
+      baseB: Math.max(percentile(bB, 50.0), 0.001),
+      frameCount: pool.length,
+    };
+  }
+
+  // Exact port of RollAnalyzer.applyRoll
+  function applyRoll(roll, stats) {
+    if (!roll || !stats || roll.frameCount < 2 ||
+        !Number.isFinite(stats.medianG) || !(stats.medianG > 1e-5) ||
+        !Number.isFinite(roll.logBalanceR) || !Number.isFinite(roll.logBalanceB)) {
+      return stats;
+    }
+    const rollIsOrangeC41 = roll.baseR > roll.baseB * 1.6 && roll.baseR > roll.baseG * 1.05;
+    if (rollIsOrangeC41 && isLikelyNeutralBW(stats)) {
+      return stats;
+    }
+
+    const rbMax = Math.max(roll.baseR, roll.baseG, roll.baseB);
+    const rbMin = Math.max(Math.min(roll.baseR, roll.baseG, roll.baseB), 1e-5);
+    const useNeutralExps = !rollIsOrangeC41 && (rbMax / rbMin < 1.35) && isNeutralSilverBW(stats);
+    const eR = useNeutralExps ? EXP_G : EXP_R;
+    const eB = useNeutralExps ? EXP_G : EXP_B;
+
+    const lg = Math.log(stats.medianG);
+    const mr = Math.exp((EXP_G * lg + roll.logBalanceR) / eR);
+    const mb = Math.exp((EXP_G * lg + roll.logBalanceB) / eB);
+    return {
+      baseR: roll.baseR,
+      baseG: roll.baseG,
+      baseB: roll.baseB,
+      medianR: Number.isFinite(mr) ? Math.max(mr, 1e-5) : stats.medianR,
+      medianG: stats.medianG,
+      medianB: Number.isFinite(mb) ? Math.max(mb, 1e-5) : stats.medianB,
+      spanR: stats.spanR,
+      spanG: stats.spanG,
+      spanB: stats.spanB,
+      redUnclippedRatio: stats.redUnclippedRatio,
+      rollBalanced: true,
     };
   }
 
@@ -734,14 +836,13 @@
     return [Math.min(r, 1e4), Math.min(g, 1e4), Math.min(b, 1e4)];
   }
 
-  function renderToImageDataCPU(srcFloats, srcW, srcH, u) {
+  function renderPixelsCPUCore(srcFloats, srcW, srcH, u, out, maxInt, outChannels) {
     const turns = u.modes[3];
     const flip = u.modes[2] === 1;
     const isConverted = u.modes[1] !== 0;
     const model = u.modes[0];
     const outW = (turns % 2 === 1) ? srcH : srcW;
     const outH = (turns % 2 === 1) ? srcW : srcH;
-    const out = new Uint8ClampedArray(outW * outH * 4);
 
     const sharpGain = Math.min(Math.max(u.sharpness * 0.55, -0.55), 1.10);
     const doSharp = Math.abs(sharpGain) > 1e-4;
@@ -750,6 +851,7 @@
     const mR = Math.max(u.medianRGB[0], 1e-5), mG = Math.max(u.medianRGB[1], 1e-5), mB = Math.max(u.medianRGB[2], 1e-5);
     const baseR = Math.max(u.baseRGB[0], 0.01), baseG = Math.max(u.baseRGB[1], 0.01), baseB = Math.max(u.baseRGB[2], 0.01);
     const unclippedW = Math.min(Math.max(u.spanRGB[3], 0.0), 1.0);
+    const doClipped = unclippedW < 0.999;
 
     const temp = u.color[1] * 0.35, tint = u.color[2] * 0.30;
     const doWB = Math.abs(temp) > 1e-5 || Math.abs(tint) > 1e-5;
@@ -761,12 +863,11 @@
     }
     const expGain = Math.abs(u.tonal[0]) > 1e-5 ? Math.pow(2.0, u.tonal[0] * 2.0) : 1.0;
     const contrast = u.tonal[1], hAdj = u.tonal[2], sAdj = u.tonal[3];
+    const doH = Math.abs(hAdj) > 1e-5, doS = Math.abs(sAdj) > 1e-5;
+    const doC = Math.abs(contrast) > 1e-5;
     const bAdj = u.color[0], satAdj = u.color[3];
-
-    function readLin(x, y) {
-      const i = (y * srcW + x) * 4;
-      return [srgbToLin(srcFloats[i]), srgbToLin(srcFloats[i + 1]), srgbToLin(srcFloats[i + 2])];
-    }
+    const doSat = Math.abs(satAdj) > 1e-5;
+    const invTC1 = 1.0 / TONE_CURVE1_WHITE;
 
     for (let gy = 0; gy < outH; gy++) {
       for (let gidX = 0; gidX < outW; gidX++) {
@@ -775,70 +876,110 @@
         if (turns === 1) { sx = gy; sy = (srcH - 1) - gx; }
         else if (turns === 2) { sx = (srcW - 1) - gx; sy = (srcH - 1) - gy; }
         else if (turns === 3) { sx = (srcW - 1) - gy; sy = gx; }
-        sx = Math.min(Math.max(sx, 0), srcW - 1);
-        sy = Math.min(Math.max(sy, 0), srcH - 1);
+        if (sx < 0) sx = 0; else if (sx >= srcW) sx = srcW - 1;
+        if (sy < 0) sy = 0; else if (sy >= srcH) sy = srcH - 1;
 
-        const oIdx = (gy * outW + gidX) * 4;
+        const oIdx = (gy * outW + gidX) * outChannels;
+        const sIdx = (sy * srcW + sx) * 4;
         if (!isConverted) {
-          const sIdx = (sy * srcW + sx) * 4;
-          out[oIdx]     = Math.round(Math.min(Math.max(srcFloats[sIdx], 0), 1) * 255);
-          out[oIdx + 1] = Math.round(Math.min(Math.max(srcFloats[sIdx + 1], 0), 1) * 255);
-          out[oIdx + 2] = Math.round(Math.min(Math.max(srcFloats[sIdx + 2], 0), 1) * 255);
-          out[oIdx + 3] = 255;
+          const cr = srcFloats[sIdx], cg = srcFloats[sIdx + 1], cb = srcFloats[sIdx + 2];
+          out[oIdx]     = Math.round((cr < 0 ? 0 : (cr > 1 ? 1 : cr)) * maxInt);
+          out[oIdx + 1] = Math.round((cg < 0 ? 0 : (cg > 1 ? 1 : cg)) * maxInt);
+          out[oIdx + 2] = Math.round((cb < 0 ? 0 : (cb > 1 ? 1 : cb)) * maxInt);
+          if (outChannels === 4) out[oIdx + 3] = maxInt;
           continue;
         }
 
-        const nl = readLin(sx, sy);
+        const nlR = srgbToLin(srcFloats[sIdx]);
+        const nlG = srgbToLin(srcFloats[sIdx + 1]);
+        const nlB = srgbToLin(srcFloats[sIdx + 2]);
+
         let sharpenFactor = 1.0;
         if (doSharp) {
-          const cL = Math.max(Math.max(nl[0], 0) * 0.35 + Math.max(nl[1], 0) * 0.55 + Math.max(nl[2], 0) * 0.10, 1e-4);
-          const l1 = readLin(Math.max(sx - 1, 0), sy);
-          const l2 = readLin(Math.min(sx + 1, srcW - 1), sy);
-          const l3 = readLin(sx, Math.max(sy - 1, 0));
-          const l4 = readLin(sx, Math.min(sy + 1, srcH - 1));
-          const bL = Math.max(0.25 * (
-            Math.max(l1[0] + l2[0] + l3[0] + l4[0], 0) * 0.35 +
-            Math.max(l1[1] + l2[1] + l3[1] + l4[1], 0) * 0.55 +
-            Math.max(l1[2] + l2[2] + l3[2] + l4[2], 0) * 0.10
-          ), 1e-4);
+          const cL = Math.max((nlR > 0 ? nlR : 0) * 0.35 + (nlG > 0 ? nlG : 0) * 0.55 + (nlB > 0 ? nlB : 0) * 0.10, 1e-4);
+          const iL = (sy * srcW + (sx > 0 ? sx - 1 : 0)) * 4;
+          const iR2 = (sy * srcW + (sx + 1 < srcW ? sx + 1 : srcW - 1)) * 4;
+          const iU = ((sy > 0 ? sy - 1 : 0) * srcW + sx) * 4;
+          const iD = ((sy + 1 < srcH ? sy + 1 : srcH - 1) * srcW + sx) * 4;
+          const sumR = srgbToLin(srcFloats[iL]) + srgbToLin(srcFloats[iR2]) + srgbToLin(srcFloats[iU]) + srgbToLin(srcFloats[iD]);
+          const sumG = srgbToLin(srcFloats[iL + 1]) + srgbToLin(srcFloats[iR2 + 1]) + srgbToLin(srcFloats[iU + 1]) + srgbToLin(srcFloats[iD + 1]);
+          const sumB = srgbToLin(srcFloats[iL + 2]) + srgbToLin(srcFloats[iR2 + 2]) + srgbToLin(srcFloats[iU + 2]) + srgbToLin(srcFloats[iD + 2]);
+          const bL = Math.max(0.25 * ((sumR > 0 ? sumR : 0) * 0.35 + (sumG > 0 ? sumG : 0) * 0.55 + (sumB > 0 ? sumB : 0) * 0.10), 1e-4);
           sharpenFactor = Math.exp(0.22 * Math.tanh(Math.log(bL / cL) / 0.22) * sharpGain);
         }
 
-        const n2020 = srgbLinToRec2020(nl[0], nl[1], nl[2]);
+        let n20R = 0.6274040 * nlR + 0.3292820 * nlG + 0.0433136 * nlB;
+        let n20G = 0.0690970 * nlR + 0.9195400 * nlG + 0.0113612 * nlB;
+        let n20B = 0.0163916 * nlR + 0.0880132 * nlG + 0.8955950 * nlB;
+        if (n20R < 1e-6) n20R = 1e-6;
+        if (n20G < 1e-6) n20G = 1e-6;
+        if (n20B < 1e-6) n20B = 1e-6;
+
         const scale = (1.0 / 24.0) * sharpenFactor;
-        let iR = Math.min(scale * Math.pow(Math.max(n2020[0], 1e-6) / mR, -eR), 1e4);
-        let iG = Math.min(scale * Math.pow(Math.max(n2020[1], 1e-6) / mG, -eG), 1e4);
-        let iB = Math.min(scale * Math.pow(Math.max(n2020[2], 1e-6) / mB, -eB), 1e4);
+        let iR = scale * Math.pow(n20R / mR, -eR); if (iR > 1e4) iR = 1e4;
+        let iG = scale * Math.pow(n20G / mG, -eG); if (iG > 1e4) iG = 1e4;
+        let iB = scale * Math.pow(n20B / mB, -eB); if (iB > 1e4) iB = 1e4;
 
         if (doWB) { iR *= wbR; iG *= wbG; iB *= wbB; }
         iR *= expGain; iG *= expGain; iB *= expGain;
-        [iR, iG, iB] = applyHighlightsShadowsCPU(iR, iG, iB, hAdj, sAdj, 0.2627, 0.6780, 0.0593);
 
-        let pR, pG, pB;
-        if (model === 1) {
-          const sFn = (v) => {
-            const ov = Math.max(v - 0.55, 0.0);
-            const sv = Math.min(v, 0.55) + ov / (1.0 + ov / 0.45);
-            const g = linToSrgb(sv);
-            return srgbToLin(Math.min(Math.max((g * g / (g + 0.025)) * 1.025, 0.0), 1.0));
-          };
-          const sr = rec2020ToSrgbLin(sFn(iR), sFn(iG), sFn(iB));
-          pR = Math.min(Math.max(sr[0], 0), 1);
-          pG = Math.min(Math.max(sr[1], 0), 1);
-          pB = Math.min(Math.max(sr[2], 0), 1);
-        } else {
-          const cFn = (v) => srgbToLin(rtToneCurve2Spline(Math.min(linToSrgb(v) / TONE_CURVE1_WHITE, 1.0)));
-          const sr = rec2020ToSrgbLin(cFn(iR), cFn(iG), cFn(iB));
-          pR = Math.min(Math.max(sr[0], 0), 1);
-          pG = Math.min(Math.max(sr[1], 0), 1);
-          pB = Math.min(Math.max(sr[2], 0), 1);
+        if (doH || doS) {
+          if (iR < 0) iR = 0; else if (iR > 1e4) iR = 1e4;
+          if (iG < 0) iG = 0; else if (iG > 1e4) iG = 1e4;
+          if (iB < 0) iB = 0; else if (iB > 1e4) iB = 1e4;
+          if (doH) {
+            if (hAdj < 0) {
+              const k = -hAdj * 4.5;
+              if (iR > 0.06) { const ex = iR - 0.06; iR = 0.06 + ex / (1.0 + k * ex); }
+              if (iG > 0.06) { const ex = iG - 0.06; iG = 0.06 + ex / (1.0 + k * ex); }
+              if (iB > 0.06) { const ex = iB - 0.06; iB = 0.06 + ex / (1.0 + k * ex); }
+            } else {
+              const Y = Math.max(iR * 0.2627 + iG * 0.6780 + iB * 0.0593, 1e-6);
+              const gain = Math.pow(2.0, hAdj * 1.15 * smoothstep(0.06, 0.35, Y));
+              iR *= gain; iG *= gain; iB *= gain;
+            }
+          }
+          if (doS) {
+            const Y = Math.max(iR * 0.2627 + iG * 0.6780 + iB * 0.0593, 1e-6);
+            const sw = Math.pow(1.0 - Math.min(Math.max(Y / (Y + 0.07), 0.0), 1.0), 1.7);
+            const gain = Math.pow(2.0, sAdj * 1.6 * sw);
+            iR *= gain; iG *= gain; iB *= gain;
+          }
+          if (iR > 1e4) iR = 1e4;
+          if (iG > 1e4) iG = 1e4;
+          if (iB > 1e4) iB = 1e4;
         }
 
+        let wR, wG, wB;
+        if (model === 1) {
+          let svR = iR > 0.55 ? (0.55 + (iR - 0.55) / (1.0 + (iR - 0.55) / 0.45)) : iR;
+          let svG = iG > 0.55 ? (0.55 + (iG - 0.55) / (1.0 + (iG - 0.55) / 0.45)) : iG;
+          let svB = iB > 0.55 ? (0.55 + (iB - 0.55) / (1.0 + (iB - 0.55) / 0.45)) : iB;
+          const gR = linToSrgb(svR), gG = linToSrgb(svG), gB = linToSrgb(svB);
+          wR = srgbToLin(Math.min(Math.max((gR * gR / (gR + 0.025)) * 1.025, 0.0), 1.0));
+          wG = srgbToLin(Math.min(Math.max((gG * gG / (gG + 0.025)) * 1.025, 0.0), 1.0));
+          wB = srgbToLin(Math.min(Math.max((gB * gB / (gB + 0.025)) * 1.025, 0.0), 1.0));
+        } else {
+          const gR = linToSrgb(iR) * invTC1;
+          const gG = linToSrgb(iG) * invTC1;
+          const gB = linToSrgb(iB) * invTC1;
+          wR = srgbToLin(rtToneCurve2Spline(gR < 1.0 ? gR : 1.0));
+          wG = srgbToLin(rtToneCurve2Spline(gG < 1.0 ? gG : 1.0));
+          wB = srgbToLin(rtToneCurve2Spline(gB < 1.0 ? gB : 1.0));
+        }
+
+        let pR =  1.6604910 * wR - 0.5876411 * wG - 0.0728499 * wB;
+        let pG = -0.1245505 * wR + 1.1328999 * wG - 0.0083494 * wB;
+        let pB = -0.0181508 * wR - 0.1005789 * wG + 1.1187297 * wB;
+        if (pR < 0) pR = 0; else if (pR > 1) pR = 1;
+        if (pG < 0) pG = 0; else if (pG > 1) pG = 1;
+        if (pB < 0) pB = 0; else if (pB > 1) pB = 1;
+
         let oR = pR, oG = pG, oB = pB;
-        if (unclippedW < 0.999) {
-          const dR = -Math.log(Math.min(Math.max(nl[0] / baseR, 1e-4), 1.0));
-          const dG = -Math.log(Math.min(Math.max(nl[1] / baseG, 1e-4), 1.0));
-          const dB = -Math.log(Math.min(Math.max(nl[2] / baseB, 1e-4), 1.0));
+        if (doClipped) {
+          const dR = -Math.log(Math.min(Math.max(nlR / baseR, 1e-4), 1.0));
+          const dG = -Math.log(Math.min(Math.max(nlG / baseG, 1e-4), 1.0));
+          const dB = -Math.log(Math.min(Math.max(nlB / baseB, 1e-4), 1.0));
           const nr = Math.min(dR / u.spanRGB[0], 2.5);
           const ng = Math.min(dG / u.spanRGB[1], 2.5);
           const nb = Math.min(dB / u.spanRGB[2], 2.5);
@@ -847,8 +988,12 @@
           let cB = Math.exp(Math.min((-3.72 - 0.25 * ng + 2.52 * nb) * refExp, 12.0)) * sharpenFactor;
           if (doWB) { cR *= wbR; cG *= wbG; cB *= wbB; }
           cR *= expGain; cG *= expGain; cB *= expGain;
-          [cR, cG, cB] = applyHighlightsShadowsCPU(cR, cG, cB, hAdj, sAdj, 0.2126, 0.7152, 0.0722);
-          cR = Math.min(Math.max(cR, 0), 1); cG = Math.min(Math.max(cG, 0), 1); cB = Math.min(Math.max(cB, 0), 1);
+          if (doH || doS) {
+            [cR, cG, cB] = applyHighlightsShadowsCPU(cR, cG, cB, hAdj, sAdj, 0.2126, 0.7152, 0.0722);
+          }
+          if (cR < 0) cR = 0; else if (cR > 1) cR = 1;
+          if (cG < 0) cG = 0; else if (cG > 1) cG = 1;
+          if (cB < 0) cB = 0; else if (cB > 1) cB = 1;
           oR = cR + (pR - cR) * unclippedW;
           oG = cG + (pG - cG) * unclippedW;
           oB = cB + (pB - cB) * unclippedW;
@@ -857,7 +1002,9 @@
         if (bAdj < -1e-5) {
           const bp = -bAdj * 0.035;
           const inv = 1.0 / Math.max(1.0 - bp, 0.5);
-          oR = Math.max(oR - bp, 0) * inv; oG = Math.max(oG - bp, 0) * inv; oB = Math.max(oB - bp, 0) * inv;
+          oR = (oR > bp ? oR - bp : 0) * inv;
+          oG = (oG > bp ? oG - bp : 0) * inv;
+          oB = (oB > bp ? oB - bp : 0) * inv;
         } else if (bAdj > 1e-5) {
           oR += bAdj * 0.025 * (1.0 - Math.min(Math.max(oR * 4.0, 0), 1));
           oG += bAdj * 0.025 * (1.0 - Math.min(Math.max(oG * 4.0, 0), 1));
@@ -867,7 +1014,7 @@
         if (model === 2) {
           const l = Math.min(Math.max(oR, 0), 1) * 0.2126 + Math.min(Math.max(oG, 0), 1) * 0.7152 + Math.min(Math.max(oB, 0), 1) * 0.0722;
           oR = oG = oB = l;
-        } else if (Math.abs(satAdj) > 1e-5) {
+        } else if (doSat) {
           const l = Math.min(Math.max(oR, 0), 1) * 0.2126 + Math.min(Math.max(oG, 0), 1) * 0.7152 + Math.min(Math.max(oB, 0), 1) * 0.0722;
           const sf = Math.max(0.0, 1.0 + satAdj);
           oR = Math.max(l + (oR - l) * sf, 0);
@@ -876,7 +1023,7 @@
         }
 
         let r = linToSrgb(oR), g = linToSrgb(oG), b = linToSrgb(oB);
-        if (Math.abs(contrast) > 1e-5) {
+        if (doC) {
           if (contrast > 0) {
             const st = contrast * 0.65;
             const rS = applyScurveScalar(r, st, 0.48);
@@ -897,13 +1044,38 @@
           r = g = b = l;
         }
 
-        out[oIdx]     = Math.round(Math.min(Math.max(r, 0), 1) * 255);
-        out[oIdx + 1] = Math.round(Math.min(Math.max(g, 0), 1) * 255);
-        out[oIdx + 2] = Math.round(Math.min(Math.max(b, 0), 1) * 255);
-        out[oIdx + 3] = 255;
+        out[oIdx]     = Math.round((r < 0 ? 0 : (r > 1 ? 1 : r)) * maxInt);
+        out[oIdx + 1] = Math.round((g < 0 ? 0 : (g > 1 ? 1 : g)) * maxInt);
+        out[oIdx + 2] = Math.round((b < 0 ? 0 : (b > 1 ? 1 : b)) * maxInt);
+        if (outChannels === 4) out[oIdx + 3] = maxInt;
       }
     }
-    return { data: out, width: outW, height: outH };
+    return { data: out, width: outW, height: outH, channels: outChannels };
+  }
+
+  function renderToImageDataCPU(srcFloats, srcW, srcH, u) {
+    const turns = u.modes[3];
+    const outW = (turns % 2 === 1) ? srcH : srcW;
+    const outH = (turns % 2 === 1) ? srcW : srcH;
+    const out = new Uint8ClampedArray(outW * outH * 4);
+    const res = renderPixelsCPUCore(srcFloats, srcW, srcH, u, out, 255, 4);
+    return { data: res.data, width: res.width, height: res.height };
+  }
+
+  // Full-precision floating-point pipeline directly to 16-bit Uint16Array (zero 8-bit quantization)
+  function renderToRGBA16(srcFloats, srcW, srcH, recipe, stats, options = {}) {
+    const scale = options && options.scale !== undefined ? Math.min(Math.max(options.scale, 0.25), 1.0) : 1.0;
+    const channels = options && options.channels === 4 ? 4 : 3;
+    const maxDim = Math.max(16, Math.round(Math.max(srcW, srcH) * scale));
+    const scaled = scale >= 0.995
+      ? { pixels: srcFloats, width: srcW, height: srcH }
+      : downsampleFloatRGBA(srcFloats, srcW, srcH, maxDim);
+    const u = buildUniforms(recipe, stats);
+    const turns = u.modes[3];
+    const outW = (turns % 2 === 1) ? scaled.height : scaled.width;
+    const outH = (turns % 2 === 1) ? scaled.width : scaled.height;
+    const out = new Uint16Array(outW * outH * channels);
+    return renderPixelsCPUCore(scaled.pixels, scaled.width, scaled.height, u, out, 65535, channels);
   }
 
   // ---------- WebGL2 Engine Wrapper (with transparent Canvas2D fallback) ----------
@@ -1352,11 +1524,17 @@
           const ro = sy * srcW;
           for (let sx = x0; sx < x1; sx++) {
             const si = (ro + sx) * 4;
-            sr += src[si]; sg += src[si + 1]; sb += src[si + 2]; n++;
+            sr += srgbToLin(src[si]);
+            sg += srgbToLin(src[si + 1]);
+            sb += srgbToLin(src[si + 2]);
+            n++;
           }
         }
         const di = (dy * dstW + dx) * 4;
-        dst[di] = sr / n; dst[di + 1] = sg / n; dst[di + 2] = sb / n; dst[di + 3] = 1.0;
+        dst[di]     = linToExtendedSrgb(sr / n);
+        dst[di + 1] = linToExtendedSrgb(sg / n);
+        dst[di + 2] = linToExtendedSrgb(sb / n);
+        dst[di + 3] = 1.0;
       }
     }
     return { pixels: dst, width: dstW, height: dstH };
@@ -1398,7 +1576,10 @@
     }
   }
 
-  async function decodeFile(file) {
+  async function decodeFile(file, options) {
+    if (global.UnmaskRawDecoder && global.UnmaskRawDecoder.isRawFile(file)) {
+      return global.UnmaskRawDecoder.decodeRawFile(file, options);
+    }
     const ext = (file.name.split(".").pop() || "").toLowerCase();
     if (ext === "tif" || ext === "tiff") {
       const buf = await file.arrayBuffer();
@@ -1419,8 +1600,18 @@
     return decodeViaBrowserImage(file);
   }
 
-  async function exportProcessedBlob(fullFloats, fullW, fullH, recipe, stats, format, quality, scaleFactor) {
+  async function exportProcessedBlob(fullFloats, fullW, fullH, recipe, stats, format, quality, scaleFactor, metadata) {
     const clampedScale = Math.min(Math.max(scaleFactor, 0.25), 1.0);
+
+    if (format === "tiff") {
+      if (!global.UnmaskEncoders || typeof global.UnmaskEncoders.encodeTIFF16 !== "function") {
+        throw new Error("16-bit TIFF encoder not loaded");
+      }
+      const res16 = renderToRGBA16(fullFloats, fullW, fullH, recipe, stats, { scale: clampedScale, channels: 3 });
+      const blob = global.UnmaskEncoders.encodeTIFF16(res16.data, res16.width, res16.height, metadata);
+      return { blob, width: res16.width, height: res16.height };
+    }
+
     const maxDim = Math.max(16, Math.round(Math.max(fullW, fullH) * clampedScale));
     const scaled = clampedScale >= 0.995
       ? { pixels: fullFloats, width: fullW, height: fullH }
@@ -1435,7 +1626,7 @@
 
     const mime = format === "png" ? "image/png" : "image/jpeg";
     const q = format === "png" ? undefined : Math.min(Math.max(quality, 0.50), 1.0);
-    const blob = await new Promise((resolve, reject) => {
+    let blob = await new Promise((resolve, reject) => {
       offscreen.toBlob((b) => (b ? resolve(b) : reject(new Error("Export failed"))), mime, q);
     });
     // Explicitly release temporary WebGL context
@@ -1444,6 +1635,9 @@
       const lose = renderer.gl.getExtension("WEBGL_lose_context");
       if (lose) lose.loseContext();
     }
+    if (format !== "png" && metadata && global.UnmaskEncoders && typeof global.UnmaskEncoders.injectJPEGExif === "function") {
+      blob = await global.UnmaskEncoders.injectJPEGExif(blob, metadata);
+    }
     return { blob, width: dims.width, height: dims.height };
   }
 
@@ -1451,16 +1645,20 @@
     EXP_R, EXP_G, EXP_B,
     srgbToLin,
     linToSrgb,
+    linToExtendedSrgb,
     srgbLinToRec2020,
     rec2020ToSrgbLin,
     rtToneCurve2Spline,
     analyzeFrame,
+    analyzeRoll,
+    applyRoll,
     isNeutralSilverBW,
     sourceCoordinates,
     sampleFilmBase,
     defaultRecipe,
     buildUniforms,
     renderToImageDataCPU,
+    renderToRGBA16,
     UnmaskRenderer,
     decodeTIFF,
     decodeFile,

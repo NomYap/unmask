@@ -1,0 +1,25 @@
+{
+  "name": "Unmask — Film Negative Converter",
+  "short_name": "Unmask",
+  "description": "Free, open-source 100% local film negative to positive converter for C-41 and B&W camera scans (RAW, TIFF, JPEG, PNG, WebP).",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FAF8F4",
+  "theme_color": "#FAF8F4",
+  "categories": ["photography", "graphics", "utilities"],
+  "icons": [
+    {
+      "src": "/assets/icon.png",
+      "sizes": "112x112",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
-# Unmask — Film Negative Converter for Mac & Browser
+# Unmask — Film Negative Converter for Browser & Mac
 
-**Unmask** ([unmaskfilm.com](https://unmaskfilm.com) · [GitHub](https://github.com/NomYap/unmask)) is a free, open-source film negative converter for camera-scanned C-41 and black-and-white negatives — available as both a **100% local in-browser converter** at [unmaskfilm.com](https://unmaskfilm.com) (WebGL2, JPEG/PNG/WebP/TIFF, zero uploads) and a **native macOS (`SwiftUI` + `Metal` + `ImageIO`) app** for full 14-bit camera RAW rolls (`.NEF`, `.CR3`, `.ARW`, `.DNG`, `.TIFF`, `.JPEG`, `.PNG`, `.HEIC`), built as a lightweight replacement for Lightroom + Negative Lab Pro.
+**Unmask** ([unmaskfilm.com](https://unmaskfilm.com) · [GitHub](https://github.com/NomYap/unmask)) is a free, open-source film negative converter for camera-scanned C-41 and black-and-white negatives — available as both a **100% local Web Studio** at [unmaskfilm.com](https://unmaskfilm.com) (Windows, Linux, and macOS — WebGL2 + lazy-loaded RAW WebAssembly for `.NEF`, `.CR3`, `.ARW`, `.DNG`, 16-bit TIFF, Roll Analysis, EXIF Film Metadata, batch Folder/ZIP export, offline PWA, zero uploads) and a **native macOS (`SwiftUI` + `Metal` + `ImageIO`) app** for ultra-fast Apple Silicon Metal GPU roll workflows (`0.35s`/frame, Finder integration, persistent internal recipes). Built as a lightweight replacement for Lightroom + Negative Lab Pro.
 
 ---
 
@@ -50,7 +50,7 @@
 
 Download the latest `.dmg` from [GitHub Releases](https://github.com/NomYap/unmask/releases/latest), open it, and drag `Unmask.app` into `/Applications`. Because the release binary is not notarised with a paid Apple Developer account, macOS Gatekeeper may block the first launch — run `xattr -cr /Applications/Unmask.app` in Terminal, or open **System Settings → Privacy & Security** and click **Open Anyway**.
 
-Want to try a quick JPEG, PNG, WebP, or TIFF scan without installing anything? Open **[unmaskfilm.com](https://unmaskfilm.com)** to run the exact same Rec.2020 conversion engine 100% locally in your browser (photos never leave your device).
+Want to convert Camera RAWs (`.NEF`, `.CR3`, `.ARW`, `.DNG`), TIFFs, or full rolls on **Windows, Linux, or macOS** without installing anything? Open **[unmaskfilm.com](https://unmaskfilm.com)** to run the exact same Rec.2020 conversion engine 100% locally in your browser (with Roll Analysis, 16-bit RGB TIFF, EXIF Film Metadata, and batch Folder/ZIP export — photos never leave your device).
 
 ---
 
