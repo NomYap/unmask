@@ -6,7 +6,7 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=()
 
 /assets/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
 /styles.css
   Cache-Control: public, max-age=3600
@@ -15,9 +15,6 @@
   Cache-Control: public, max-age=3600
 
 /converter.js
-  Cache-Control: public, max-age=3600
-
-/sample-data.js
   Cache-Control: public, max-age=3600
 
 /llms.txt

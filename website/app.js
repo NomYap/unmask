@@ -1,5 +1,5 @@
 /* Unmask Archival Editorial Studio Controller
-   Uses ./converter.js & ./sample-data.js — 100% client-side, zero uploads. */
+   Uses ./converter.js — 100% client-side, zero uploads. */
 
 (function () {
   "use strict";
@@ -13,7 +13,7 @@
 
   const state = {
     loaded: false,
-    title: "Mediterranean_C41",
+    title: "DSC_0003",
     fullPixels: null,
     fullWidth: 0,
     fullHeight: 0,
@@ -295,24 +295,17 @@
   async function loadSampleNegative() {
     hideNotice();
     statusPill.textContent = "Loading sample negative…";
-    const embeddedUrl = window.UNMASK_SAMPLE_DATA_URL;
-    const isFileProtocol = typeof window !== "undefined" && window.location && window.location.protocol === "file:";
     try {
       let decoded;
-      if (isFileProtocol && embeddedUrl) {
-        decoded = await C.decodeViaBrowserImage(embeddedUrl);
-      } else {
-        try {
-          decoded = await C.decodeViaBrowserImage("./assets/sample-negative.jpg");
-        } catch (primaryErr) {
-          if (embeddedUrl) {
-            decoded = await C.decodeViaBrowserImage(embeddedUrl);
-          } else {
-            throw primaryErr;
-          }
-        }
+      try {
+        const res = await fetch("./assets/sample-negative.jpg");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        decoded = await C.decodeViaBrowserImage(blob);
+      } catch {
+        decoded = await C.decodeViaBrowserImage("./assets/sample-negative.jpg");
       }
-      applyDecodedImage(decoded, "Mediterranean_C41");
+      applyDecodedImage(decoded, "DSC_0003");
     } catch {
       showNotice(`<strong>Could not load sample negative.</strong> Drop any local JPEG, PNG, WebP, or 8/16-bit TIFF directly onto the canvas.`);
       statusPill.textContent = `${renderer.backend} · Ready`;
