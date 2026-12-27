@@ -1,0 +1,26 @@
+# Unmask
+
+> Free, open-source film negative to positive converter for macOS (SwiftUI + Metal GPU) and modern browsers (WebGL2). Built as a fast, 100% local replacement for Lightroom + paid negative conversion plugins.
+
+- Website: https://unmaskfilm.com/
+- Source Code: https://github.com/NomYap/unmask
+- macOS Releases: https://github.com/NomYap/unmask/releases/latest
+- License: GNU General Public License v3.0 (GPLv3) — https://github.com/NomYap/unmask/blob/main/LICENSE
+- Optional Support: https://buymeacoffee.com/paymon
+
+## What Unmask Does
+
+Unmask converts camera-scanned 35mm and medium-format C-41 color negatives and black-and-white negatives into natural positives with 1-click conversion and simple darkroom controls.
+
+- **Colour Science**: Camera-agnostic linear-light decoding into Rec.2020, central-60% per-channel median normalization (automatically excluding black film holders and white backlight holes), power-law emulsion inversion, and analytical natural cubic tone curves with extended highlight headroom.
+- **Modes**: `Colour`, `Colour (Soft)` (gentler highlight/shadow roll-off for grading latitude), and `Black & White`.
+- **100% Local & Private**: Zero cloud uploads, zero accounts, zero telemetry, zero subscriptions.
+
+## Platforms
+
+- **Web Converter (unmaskfilm.com)**: Runs 100% client-side in WebGL2 (with automatic Canvas2D fallback). Supports JPEG, PNG, WebP, and 8/16-bit uncompressed/PackBits TIFF scans with EXIF orientation, real-time sliders, RGB histogram, Film Base eyedropper, Before/After toggle, and local JPEG/PNG export.
+- **Native macOS App (Unmask.app)**: Apple Silicon (macOS 14+), written in native SwiftUI + Metal. Supports 14-bit camera RAW files (`.NEF`, `.CR3`, `.ARW`, `.DNG`, `.CR2`, `.RAF`, `.ORF`, `.RW2`, `.PEF`, etc.) and TIFF/JPEG/PNG/HEIC, exports 24 MP 6000×4000 positives in ~0.35s on Metal GPU, includes opt-in **Roll Analysis** for roll-wide color consistency, 16-bit RGB TIFF and JPEG export with EXIF/TIFF/IPTC Film Metadata, multi-select filmstrip Copy/Paste/Sync, Undo/Redo, and internal recipe storage in `~/Library/Application Support/Unmask/Recipes/` (zero sidecar clutter in scan folders).
+
+## Installing Unsigned macOS Releases
+
+Because GitHub Releases are not notarised with a paid Apple Developer account, first launch on macOS may require clearing quarantine (`xattr -cr /Applications/Unmask.app`) or clicking **Open Anyway** in **System Settings → Privacy & Security**.

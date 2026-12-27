@@ -1,0 +1,1471 @@
+/* Unmask In-Browser Conversion Engine (100% Client-Side, Zero Network Calls)
+   Exact JavaScript + WebGL2 port of Unmask's Rec.2020 film-negative engine
+   (Sources/Unmask/Engine/RollAnalyzer.swift + MetalFilmProcessor.swift). */
+
+(function (global) {
+  "use strict";
+
+  const EXP_R = 2.04;
+  const EXP_G = 1.50;
+  const EXP_B = 1.29;
+  const TONE_CURVE1_WHITE = 0.8854460194;
+
+  // ---------- Exact sRGB / Rec.2020 / Spline Math (matches RollAnalyzer.swift & MetalFilmProcessor.swift) ----------
+
+  function srgbToLin(c) {
+    if (!Number.isFinite(c)) return 0.0;
+    const a = Math.abs(c);
+    const v = a <= 0.04045 ? (a / 12.92) : Math.pow((a + 0.055) / 1.055, 2.4);
+    return c < 0 ? -v : v;
+  }
+
+  function linToSrgb(c) {
+    if (!Number.isFinite(c)) return 0.0;
+    const x = c < 0 ? 0 : (c > 1 ? 1 : c);
+    return x <= 0.0031308 ? (12.92 * x) : (1.055 * Math.pow(x, 1.0 / 2.4) - 0.055);
+  }
+
+  function srgbLinToRec2020(r, g, b) {
+    return [
+      0.6274040 * r + 0.3292820 * g + 0.0433136 * b,
+      0.0690970 * r + 0.9195400 * g + 0.0113612 * b,
+      0.0163916 * r + 0.0880132 * g + 0.8955950 * b,
+    ];
+  }
+
+  function rec2020ToSrgbLin(r, g, b) {
+    return [
+       1.6604910 * r - 0.5876411 * g - 0.0728499 * b,
+      -0.1245505 * r + 1.1328999 * g - 0.0083494 * b,
+      -0.0181508 * r - 0.1005789 * g + 1.1187297 * b,
+    ];
+  }
+
+  function rtToneCurve2Spline(t) {
+    const x = t < 0 ? 0 : (t > 1 ? 1 : t);
+    let x0, x1, y0, y1, m0, m1;
+    if (x <= 0.0397505754) {
+      x0 = 0.0;          x1 = 0.0397505754;
+      y0 = 0.0;          y1 = 0.0201717714;
+      m0 = 0.0;          m1 = 6.2215828455;
+    } else if (x <= 0.5466974543) {
+      x0 = 0.0397505754; x1 = 0.5466974543;
+      y0 = 0.0201717714; y1 = 0.6941997473;
+      m0 = 6.2215828455; m1 = -3.6885610019;
+    } else {
+      x0 = 0.5466974543; x1 = 1.0;
+      y0 = 0.6941997473; y1 = 1.0;
+      m0 = -3.6885610019; m1 = 0.0;
+    }
+    const h = x1 - x0;
+    const a = (x1 - x) / h;
+    const b = (x - x0) / h;
+    const val = a * y0 + b * y1 + ((a * a * a - a) * m0 + (b * b * b - b) * m1) * (h * h / 6.0);
+    return val < 0 ? 0 : (val > 1 ? 1 : val);
+  }
+
+  function percentile(arr, p) {
+    if (!arr || arr.length === 0) return 0.5;
+    const s = Float32Array.from(arr);
+    s.sort();
+    const clampedP = Math.min(Math.max(p / 100.0, 0.0), 1.0);
+    const idx = clampedP * (s.length - 1);
+    const lo = Math.floor(idx);
+    const hi = Math.ceil(idx);
+    if (lo === hi) return s[lo];
+    const w = idx - lo;
+    return s[lo] * (1.0 - w) + s[hi] * w;
+  }
+
+  // ---------- Frame Analysis (Exact port of RollAnalyzer.analyzeFrame) ----------
+
+  function analyzeFrame(pixelsSRGBA, width, height) {
+    const stats = {
+      baseR: 1.0, baseG: 0.913, baseB: 0.503,
+      medianR: 0.30, medianG: 0.13, medianB: 0.045,
+      spanR: 0.20, spanG: 1.35, spanB: 1.80,
+      redUnclippedRatio: 1.0,
+    };
+    if (width < 1 || height < 1 || pixelsSRGBA.length < width * height * 4) return stats;
+
+    const step = Math.max(1, Math.floor(Math.min(width, height) / 240));
+
+    // Pass 1: Central 60% Rec.2020 medians (scale-invariant holder & backlight exclusion)
+    const mx0 = Math.min(width - 1, Math.floor(width * 0.20));
+    const mx1 = Math.min(width, Math.max(mx0 + 1, Math.floor(width * 0.80)));
+    const my0 = Math.min(height - 1, Math.floor(height * 0.20));
+    const my1 = Math.min(height, Math.max(my0 + 1, Math.floor(height * 0.80)));
+
+    const rawR = [], rawG = [], rawB = [], rawMaxCh = [];
+    const medRawR = [], medRawG = [], medRawB = [];
+
+    for (let y = my0; y < my1; y += step) {
+      const rowOff = y * width;
+      for (let x = mx0; x < mx1; x += step) {
+        const idx = (rowOff + x) * 4;
+        const r = srgbToLin(pixelsSRGBA[idx]);
+        const g = srgbToLin(pixelsSRGBA[idx + 1]);
+        const b = srgbToLin(pixelsSRGBA[idx + 2]);
+        rawR.push(r); rawG.push(g); rawB.push(b);
+        rawMaxCh.push(Math.max(r, g, b));
+        const v2020 = srgbLinToRec2020(r, g, b);
+        medRawR.push(v2020[0]);
+        medRawG.push(v2020[1]);
+        medRawB.push(v2020[2]);
+      }
+    }
+
+    const cMax95 = Math.max(percentile(rawMaxCh, 95.0), 1e-4);
+    const deadFloor = Math.min(0.003, cMax95 * 0.015);
+
+    // Probe outer 4% perimeter to detect actual black film holder (including flare-lifted holders)
+    const borderMaxs = [], borderMins = [];
+    const bStep = Math.max(step * 2, 1);
+    const bxL = Math.max(1, Math.floor(width * 0.04));
+    const bxR = Math.min(width - 1, Math.floor(width * 0.96));
+    const byT = Math.max(1, Math.floor(height * 0.04));
+    const byB = Math.min(height - 1, Math.floor(height * 0.96));
+    for (let y = 0; y < height; y += bStep) {
+      const isTopOrBot = (y < byT || y >= byB);
+      const rowOff = y * width;
+      for (let x = 0; x < width; x += bStep) {
+        if (!isTopOrBot && x >= bxL && x < bxR) continue;
+        const idx = (rowOff + x) * 4;
+        const r = srgbToLin(pixelsSRGBA[idx]);
+        const g = srgbToLin(pixelsSRGBA[idx + 1]);
+        const b = srgbToLin(pixelsSRGBA[idx + 2]);
+        borderMaxs.push(Math.max(r, g, b));
+        borderMins.push(Math.min(r, g, b));
+      }
+    }
+    const borderP50Max = borderMaxs.length ? percentile(borderMaxs, 50.0) : 1.0;
+    const borderP50Min = borderMins.length ? percentile(borderMins, 50.0) : 0.0;
+    const hasDarkBorderHolder = borderMaxs.length > 0
+      && borderP50Max < Math.min(0.035, Math.max(cMax95 * 0.06, 0.005))
+      && (borderP50Max < 0.004 || borderP50Min > borderP50Max * 0.40);
+    const holderCeiling = hasDarkBorderHolder
+      ? Math.max(deadFloor, borderP50Max * 1.35 + 0.002)
+      : deadFloor;
+
+    const nonDarkR = [], nonDarkG = [], nonDarkB = [];
+    const ndFloor = Math.max(holderCeiling, cMax95 * 0.05);
+    for (let i = 0; i < rawR.length; i++) {
+      if (rawMaxCh[i] > ndFloor) {
+        nonDarkR.push(rawR[i]); nonDarkG.push(rawG[i]); nonDarkB.push(rawB[i]);
+      }
+    }
+    let c41Central = false;
+    if (nonDarkR.length >= 32) {
+      const ndMR = percentile(nonDarkR, 50.0);
+      const ndMG = percentile(nonDarkG, 50.0);
+      const ndMB = percentile(nonDarkB, 50.0);
+      c41Central = (ndMR > ndMB * 1.6 && ndMR > ndMG * 1.15);
+    }
+
+    const medFilR = [], medFilG = [], medFilB = [];
+    const useFlareHolderFilter = hasDarkBorderHolder && (c41Central || borderP50Max < 0.004);
+    const backlightFloor = Math.max(cMax95 * 0.35, 0.05);
+    for (let i = 0; i < rawR.length; i++) {
+      const r = rawR[i], g = rawG[i], b = rawB[i];
+      const maxCh = rawMaxCh[i];
+      const minCh = Math.min(r, g, b);
+      const isDeadHolder = (maxCh < deadFloor)
+        || (useFlareHolderFilter && maxCh <= holderCeiling && (maxCh < 0.004 || minCh > maxCh * 0.50));
+      const isWhiteBacklight = c41Central
+        ? (b > r * 0.72 && g > r * 0.72 && maxCh > backlightFloor)
+        : (r > 0.96 && g > 0.96 && b > 0.96 && minCh > maxCh * 0.90);
+      if (!isDeadHolder && !isWhiteBacklight) {
+        medFilR.push(medRawR[i]);
+        medFilG.push(medRawG[i]);
+        medFilB.push(medRawB[i]);
+      }
+    }
+
+    const useFiltered = medFilR.length >= Math.max(32, Math.floor(medRawR.length / 12));
+    stats.medianR = Math.max(percentile(useFiltered ? medFilR : medRawR, 50.0), 1e-5);
+    stats.medianG = Math.max(percentile(useFiltered ? medFilG : medRawG, 50.0), 1e-5);
+    stats.medianB = Math.max(percentile(useFiltered ? medFilB : medRawB, 50.0), 1e-5);
+
+    // Pass 2: Full-frame rebate detection + inner-frame density spans
+    const fx0 = Math.min(width - 1, Math.floor(width * 0.02));
+    const fx1 = Math.min(width, Math.max(fx0 + 1, Math.floor(width * 0.98)));
+    const fy0 = Math.min(height - 1, Math.floor(height * 0.02));
+    const fy1 = Math.min(height, Math.max(fy0 + 1, Math.floor(height * 0.98)));
+
+    const ix0 = Math.min(width - 1, Math.floor(width * 0.14));
+    const ix1 = Math.min(width, Math.max(ix0 + 1, Math.floor(width * 0.86)));
+    const iy0 = Math.min(height - 1, Math.floor(height * 0.10));
+    const iy1 = Math.min(height, Math.max(iy0 + 1, Math.floor(height * 0.80)));
+
+    let rebateR = [], rebateG = [], rebateB = [];
+    let innerR = [], innerG = [], innerB = [];
+    let innerCount = 0;
+    let redAtCeilingCount = 0;
+
+    const rOrangeFloor = Math.min(0.12, Math.max(cMax95 * 0.12, 0.005));
+    const gOrangeFloor = rOrangeFloor * 0.08;
+    const bOrangeFloor = rOrangeFloor * 0.008;
+    const nonOrangeSumFloor = Math.min(0.06, Math.max(cMax95 * 0.06, 0.003));
+
+    for (let y = fy0; y < fy1; y += step) {
+      const inInnerY = (y >= iy0 && y < iy1);
+      const rowOff = y * width;
+      for (let x = fx0; x < fx1; x += step) {
+        const idx = (rowOff + x) * 4;
+        const sr = pixelsSRGBA[idx];
+        const r = srgbToLin(sr);
+        const g = srgbToLin(pixelsSRGBA[idx + 1]);
+        const b = srgbToLin(pixelsSRGBA[idx + 2]);
+
+        const isOrangeFilm = (r > rOrangeFloor && g > gOrangeFloor && b > bOrangeFloor && b < g * 0.85 && g < r * 0.95);
+        if (isOrangeFilm) {
+          rebateR.push(r);
+          rebateG.push(g);
+          rebateB.push(b);
+        }
+        if (inInnerY && x >= ix0 && x < ix1) {
+          innerCount++;
+          if (Number.isFinite(sr) && sr >= 0.985 && sr <= 1.005) redAtCeilingCount++;
+          if (isOrangeFilm) {
+            innerR.push(r);
+            innerG.push(g);
+            innerB.push(b);
+          }
+        }
+      }
+    }
+
+    if (rebateR.length < 64) {
+      rebateR = []; rebateG = []; rebateB = [];
+      for (let y = fy0; y < fy1; y += step) {
+        for (let x = fx0; x < fx1; x += step) {
+          const idx = (y * width + x) * 4;
+          const r = srgbToLin(pixelsSRGBA[idx]);
+          const g = srgbToLin(pixelsSRGBA[idx + 1]);
+          const b = srgbToLin(pixelsSRGBA[idx + 2]);
+          if ((r + g + b) > nonOrangeSumFloor && !(r > 0.96 && g > 0.96 && b > 0.96)) {
+            rebateR.push(r); rebateG.push(g); rebateB.push(b);
+          }
+        }
+      }
+    }
+
+    if (innerR.length < 64) {
+      innerR = []; innerG = []; innerB = [];
+      for (let y = iy0; y < iy1; y += step) {
+        for (let x = ix0; x < ix1; x += step) {
+          const idx = (y * width + x) * 4;
+          const r = srgbToLin(pixelsSRGBA[idx]);
+          const g = srgbToLin(pixelsSRGBA[idx + 1]);
+          const b = srgbToLin(pixelsSRGBA[idx + 2]);
+          if ((r + g + b) > nonOrangeSumFloor && !(r > 0.96 && g > 0.96 && b > 0.96)) {
+            innerR.push(r); innerG.push(g); innerB.push(b);
+          }
+        }
+      }
+    }
+
+    if (innerR.length < 16) {
+      const strideStep = Math.max(4, Math.floor((width * height) / 256) * 4);
+      const limit = width * height * 4;
+      for (let i = 0; i < limit; i += strideStep) {
+        innerR.push(Math.max(srgbToLin(pixelsSRGBA[i]), 1e-4));
+        innerG.push(Math.max(srgbToLin(pixelsSRGBA[i + 1]), 1e-4));
+        innerB.push(Math.max(srgbToLin(pixelsSRGBA[i + 2]), 1e-4));
+      }
+    }
+    if (rebateR.length < 16) {
+      rebateR = innerR; rebateG = innerG; rebateB = innerB;
+    }
+
+    stats.baseR = Math.max(percentile(rebateR, 99.5), 0.001);
+    stats.baseG = Math.max(percentile(rebateG, 99.5), 0.001);
+    stats.baseB = Math.max(percentile(rebateB, 99.5), 0.001);
+
+    const dR = innerR.map((v) => -Math.log(Math.min(Math.max(v / stats.baseR, 1e-4), 1.0)));
+    const dG = innerG.map((v) => -Math.log(Math.min(Math.max(v / stats.baseG, 1e-4), 1.0)));
+    const dB = innerB.map((v) => -Math.log(Math.min(Math.max(v / stats.baseB, 1e-4), 1.0)));
+
+    const span96R = Math.max(percentile(dR, 96.0) - percentile(dR, 2.0), 0.02);
+    const span96G = Math.max(percentile(dG, 96.0) - percentile(dG, 2.0), 0.10);
+    const span96B = Math.max(percentile(dB, 96.0) - percentile(dB, 2.0), 0.10);
+
+    const rgRatio = span96R / span96G;
+    const redCeilingFrac = innerCount > 0 ? (redAtCeilingCount / innerCount) : 0.0;
+
+    if (rgRatio > 0.30 || redCeilingFrac < 0.20) {
+      stats.redUnclippedRatio = 1.0;
+      stats.spanR = Math.max(percentile(dR, 99.8) - percentile(dR, 0.5), 0.10);
+      stats.spanG = Math.max(percentile(dG, 99.8) - percentile(dG, 0.5), 0.10);
+      stats.spanB = Math.max(percentile(dB, 99.8) - percentile(dB, 0.5), 0.10);
+    } else {
+      const redClipped = Math.min(Math.max((0.25 - rgRatio) / 0.15, 0.0), 1.0);
+      stats.redUnclippedRatio = 1.0 - redClipped;
+      stats.spanR = Math.max(span96R, 0.04);
+      stats.spanG = span96G;
+      stats.spanB = span96B;
+    }
+
+    return stats;
+  }
+
+  function sourceCoordinates(u, v, recipe) {
+    const fu = recipe.flipHorizontal ? (1.0 - u) : u;
+    const fv = v;
+    const turns = ((recipe.rotationQuarterTurns % 4) + 4) % 4;
+    let su = fu, sv = fv;
+    if (turns === 1) { su = fv; sv = 1.0 - fu; }
+    else if (turns === 2) { su = 1.0 - fu; sv = 1.0 - fv; }
+    else if (turns === 3) { su = 1.0 - fv; sv = fu; }
+    return { u: Math.min(Math.max(su, 0), 1), v: Math.min(Math.max(sv, 0), 1) };
+  }
+
+  function sampleFilmBase(pixelsSRGBA, width, height, u, v) {
+    if (width < 1 || height < 1 || !Number.isFinite(u) || !Number.isFinite(v)) {
+      return [1.0, 0.67, 0.14];
+    }
+    const cx = Math.min(Math.max(Math.floor(Math.min(Math.max(u, 0), 1) * width), 0), width - 1);
+    const cy = Math.min(Math.max(Math.floor(Math.min(Math.max(v, 0), 1) * height), 0), height - 1);
+    let sr = 0, sg = 0, sb = 0, cnt = 0;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const x = Math.min(Math.max(cx + dx, 0), width - 1);
+        const y = Math.min(Math.max(cy + dy, 0), height - 1);
+        const idx = (y * width + x) * 4;
+        sr += srgbToLin(pixelsSRGBA[idx]);
+        sg += srgbToLin(pixelsSRGBA[idx + 1]);
+        sb += srgbToLin(pixelsSRGBA[idx + 2]);
+        cnt++;
+      }
+    }
+    return [
+      Math.max(sr / cnt, 1e-4),
+      Math.max(sg / cnt, 1e-4),
+      Math.max(sb / cnt, 1e-4),
+    ];
+  }
+
+  function defaultRecipe() {
+    return {
+      isConverted: true,
+      conversionModel: 0, // 0 = Colour, 1 = Colour (Soft), 2 = Black & White
+      hasCustomFilmBase: false,
+      customFilmBaseR: 1.0,
+      customFilmBaseG: 0.913,
+      customFilmBaseB: 0.503,
+      refExponent: 1.0,
+      exposure: 0.0,
+      contrast: 0.0,
+      highlights: 0.0,
+      shadows: 0.0,
+      blacks: 0.0,
+      sharpness: 0.0,
+      temperature: 0.0,
+      tint: 0.0,
+      saturation: 0.0,
+      flipHorizontal: false,
+      rotationQuarterTurns: 0,
+    };
+  }
+
+  function isNeutralSilverBW(s) {
+    if (!s || !(s.redUnclippedRatio > 0.95)) return false;
+    const vals = [s.baseR, s.baseG, s.baseB, s.medianR, s.medianG, s.medianB, s.spanR, s.spanG, s.spanB];
+    for (let i = 0; i < vals.length; i++) if (!Number.isFinite(vals[i])) return false;
+    const bMax = Math.max(s.baseR, s.baseG, s.baseB);
+    const bMin = Math.max(Math.min(s.baseR, s.baseG, s.baseB), 1e-5);
+    const mMax = Math.max(s.medianR, s.medianG, s.medianB);
+    const mMin = Math.max(Math.min(s.medianR, s.medianG, s.medianB), 1e-5);
+    const sMax = Math.max(s.spanR, s.spanG, s.spanB);
+    const sMin = Math.max(Math.min(s.spanR, s.spanG, s.spanB), 1e-3);
+    return (bMax / bMin < 1.35) && (mMax / mMin < 1.35) && (sMax / sMin < 1.35);
+  }
+
+  function buildUniforms(recipe, stats) {
+    const bR = Math.max(recipe.hasCustomFilmBase ? recipe.customFilmBaseR : stats.baseR, 1e-4);
+    const bG = Math.max(recipe.hasCustomFilmBase ? recipe.customFilmBaseG : stats.baseG, 1e-4);
+    const bB = Math.max(recipe.hasCustomFilmBase ? recipe.customFilmBaseB : stats.baseB, 1e-4);
+
+    const neutralBW = isNeutralSilverBW(stats);
+    const effExpR = neutralBW ? EXP_G : EXP_R;
+    const effExpG = EXP_G;
+    const effExpB = neutralBW ? EXP_G : EXP_B;
+
+    const medG = Math.max(stats.medianG, 1e-5);
+    let medR = Math.max(stats.medianR, 1e-5);
+    let medB = Math.max(stats.medianB, 1e-5);
+    if (recipe.hasCustomFilmBase) {
+      const b2020 = srgbLinToRec2020(bR, bG, bB);
+      const bx = Math.max(b2020[0], 1e-5);
+      const by = Math.max(b2020[1], 1e-5);
+      const bz = Math.max(b2020[2], 1e-5);
+      const ratioG = medG / by;
+      medR = Math.max(bx * Math.pow(ratioG, effExpG / effExpR), 1e-5);
+      medB = Math.max(bz * Math.pow(ratioG, effExpG / effExpB), 1e-5);
+    }
+
+    return {
+      baseRGB: [Math.max(bR, 0.01), Math.max(bG, 0.01), Math.max(bB, 0.01), 0.0],
+      medianRGB: [medR, medG, medB, recipe.hasCustomFilmBase ? 1.0 : 0.0],
+      spanRGB: [Math.max(stats.spanR, 1e-3), Math.max(stats.spanG, 1e-3), Math.max(stats.spanB, 1e-3), stats.redUnclippedRatio],
+      exps: [effExpR, effExpG, effExpB, Math.min(Math.max(recipe.refExponent, 0.2), 3.0)],
+      tonal: [recipe.exposure / 100.0, recipe.contrast / 100.0, recipe.highlights / 100.0, recipe.shadows / 100.0],
+      color: [recipe.blacks / 100.0, recipe.temperature / 100.0, recipe.tint / 100.0, recipe.saturation / 100.0],
+      sharpness: recipe.sharpness / 100.0,
+      modes: [
+        recipe.conversionModel | 0,
+        recipe.isConverted ? 1 : 0,
+        recipe.flipHorizontal ? 1 : 0,
+        ((recipe.rotationQuarterTurns % 4) + 4) % 4,
+      ],
+    };
+  }
+
+  // ---------- WebGL2 GLSL ES 3.00 Shader (Line-for-line match with MetalFilmProcessor.swift) ----------
+
+  const VERT_SRC = `#version 300 es
+  precision highp float;
+  const vec2 POS[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+  void main() {
+    gl_Position = vec4(POS[gl_VertexID], 0.0, 1.0);
+  }`;
+
+  const FRAG_SRC = `#version 300 es
+  precision highp float;
+  precision highp int;
+
+  uniform sampler2D uTex;
+  uniform ivec2 uSrcSize;
+  uniform ivec2 uOutSize;
+  uniform vec4 uBaseRGB;
+  uniform vec4 uMedianRGB;
+  uniform vec4 uSpanRGB;
+  uniform vec4 uExps;
+  uniform vec4 uTonal;
+  uniform vec4 uColor;
+  uniform float uSharpness;
+  uniform ivec4 uModes;
+
+  out vec4 fragColor;
+
+  vec3 srgbToLin(vec3 x) {
+    vec3 c = clamp(x, 0.0, 1.0);
+    vec3 lo = c / 12.92;
+    vec3 hi = pow((c + 0.055) / 1.055, vec3(2.4));
+    return mix(hi, lo, vec3(lessThanEqual(c, vec3(0.04045))));
+  }
+
+  vec3 srgbToLinExtended(vec3 x) {
+    vec3 a = abs(x);
+    vec3 lo = a / 12.92;
+    vec3 hi = pow((a + 0.055) / 1.055, vec3(2.4));
+    vec3 mag = mix(hi, lo, vec3(lessThanEqual(a, vec3(0.04045))));
+    return sign(x) * mag;
+  }
+
+  vec3 linToSrgb(vec3 x) {
+    vec3 c = clamp(x, 0.0, 1.0);
+    vec3 lo = 12.92 * c;
+    vec3 hi = 1.055 * pow(max(c, vec3(1e-7)), vec3(1.0 / 2.4)) - 0.055;
+    return mix(hi, lo, vec3(lessThanEqual(c, vec3(0.0031308))));
+  }
+
+  vec3 srgbLinToRec2020(vec3 s) {
+    return vec3(
+      dot(s, vec3(0.6274040, 0.3292820, 0.0433136)),
+      dot(s, vec3(0.0690970, 0.9195400, 0.0113612)),
+      dot(s, vec3(0.0163916, 0.0880132, 0.8955950))
+    );
+  }
+
+  vec3 rec2020ToSrgbLin(vec3 w) {
+    return vec3(
+      dot(w, vec3( 1.6604910, -0.5876411, -0.0728499)),
+      dot(w, vec3(-0.1245505,  1.1328999, -0.0083494)),
+      dot(w, vec3(-0.0181508, -0.1005789,  1.1187297))
+    );
+  }
+
+  vec3 applyScurve(vec3 x, float strength, float inflection) {
+    vec3 low = inflection * pow(clamp(x / max(inflection, 0.001), 1e-7, 1.0), vec3(1.0 + strength));
+    vec3 high = 1.0 - (1.0 - inflection) * pow(clamp((1.0 - x) / max(1.0 - inflection, 0.001), 1e-7, 1.0), vec3(1.0 + strength));
+    return mix(low, high, vec3(greaterThan(x, vec3(inflection))));
+  }
+
+  float rtToneCurve2Spline(float t) {
+    float x = clamp(t, 0.0, 1.0);
+    float x0, x1, y0, y1, m0, m1;
+    if (x <= 0.0397505754) {
+      x0 = 0.0;          x1 = 0.0397505754;
+      y0 = 0.0;          y1 = 0.0201717714;
+      m0 = 0.0;          m1 = 6.2215828455;
+    } else if (x <= 0.5466974543) {
+      x0 = 0.0397505754; x1 = 0.5466974543;
+      y0 = 0.0201717714; y1 = 0.6941997473;
+      m0 = 6.2215828455; m1 = -3.6885610019;
+    } else {
+      x0 = 0.5466974543; x1 = 1.0;
+      y0 = 0.6941997473; y1 = 1.0;
+      m0 = -3.6885610019; m1 = 0.0;
+    }
+    float h = x1 - x0;
+    float a = (x1 - x) / h;
+    float b = (x - x0) / h;
+    float val = a * y0 + b * y1 + ((a * a * a - a) * m0 + (b * b * b - b) * m1) * (h * h / 6.0);
+    return clamp(val, 0.0, 1.0);
+  }
+
+  vec3 rtToneCurve2(vec3 g) {
+    return vec3(rtToneCurve2Spline(g.x), rtToneCurve2Spline(g.y), rtToneCurve2Spline(g.z));
+  }
+
+  vec3 applyHighlightsShadows(vec3 lin, float hAdj, float sAdj, vec3 lumaW) {
+    vec3 c = min(max(lin, vec3(0.0)), vec3(1e4));
+    if (abs(hAdj) > 1e-5) {
+      if (hAdj < 0.0) {
+        vec3 excess = max(c - vec3(0.06), vec3(0.0));
+        c = min(c, vec3(0.06)) + excess / (vec3(1.0) + (-hAdj * 4.5) * excess);
+      } else {
+        float Y = max(dot(c, lumaW), 1e-6);
+        float hw = smoothstep(0.06, 0.35, Y);
+        c *= exp2(hAdj * 1.15 * hw);
+      }
+    }
+    if (abs(sAdj) > 1e-5) {
+      float Y = max(dot(c, lumaW), 1e-6);
+      float sw = pow(max(1.0 - clamp(Y / (Y + 0.07), 0.0, 1.0), 1e-7), 1.7);
+      c *= exp2(sAdj * 1.6 * sw);
+    }
+    return min(c, vec3(1e4));
+  }
+
+  void main() {
+    // Convert GL bottom-left gl_FragCoord to top-left pixel grid (gid) matching Metal/Canvas
+    int gidX = int(gl_FragCoord.x);
+    int gidY = (uOutSize.y - 1) - int(gl_FragCoord.y);
+
+    // Flip display-horizontally FIRST, then rotate (matches MetalFilmProcessor.swift)
+    int gx = (uModes.z == 1) ? ((uOutSize.x - 1) - gidX) : gidX;
+    int gy = gidY;
+
+    int turns = uModes.w;
+    int inW = uSrcSize.x;
+    int inH = uSrcSize.y;
+    int sx = gx;
+    int sy = gy;
+    if (turns == 1) {
+      sx = gy;
+      sy = (inH - 1) - gx;
+    } else if (turns == 2) {
+      sx = (inW - 1) - gx;
+      sy = (inH - 1) - gy;
+    } else if (turns == 3) {
+      sx = (inW - 1) - gy;
+      sy = gx;
+    }
+    sx = clamp(sx, 0, inW - 1);
+    sy = clamp(sy, 0, inH - 1);
+
+    vec3 rawPixel = texelFetch(uTex, ivec2(sx, sy), 0).rgb;
+
+    if (uModes.y == 0) {
+      fragColor = vec4(clamp(rawPixel, 0.0, 1.0), 1.0);
+      return;
+    }
+
+    vec3 negLin = srgbToLinExtended(rawPixel);
+
+    // Halo-controlled luminance-weighted capture sharpening
+    float sharpGain = clamp(uSharpness * 0.55, -0.55, 1.10);
+    float sharpenFactor = 1.0;
+    if (abs(sharpGain) > 1e-4) {
+      const vec3 lw = vec3(0.35, 0.55, 0.10);
+      float cL = max(dot(max(negLin, vec3(0.0)), lw), 1e-4);
+      vec3 nL = srgbToLinExtended(texelFetch(uTex, ivec2(max(sx - 1, 0), sy), 0).rgb);
+      vec3 nR = srgbToLinExtended(texelFetch(uTex, ivec2(min(sx + 1, inW - 1), sy), 0).rgb);
+      vec3 nU = srgbToLinExtended(texelFetch(uTex, ivec2(sx, max(sy - 1, 0)), 0).rgb);
+      vec3 nD = srgbToLinExtended(texelFetch(uTex, ivec2(sx, min(sy + 1, inH - 1)), 0).rgb);
+      float bL = max(0.25 * dot(max(nL + nR + nU + nD, vec3(0.0)), lw), 1e-4);
+      float logDetail = log(bL / cL);
+      sharpenFactor = exp(0.22 * tanh(logDetail / 0.22) * sharpGain);
+    }
+
+    const vec3 r2020Luma = vec3(0.2627, 0.6780, 0.0593);
+    const vec3 srgbLuma  = vec3(0.2126, 0.7152, 0.0722);
+    float temp = uColor.y * 0.35;
+    float tint = uColor.z * 0.30;
+    bool doWB = (abs(temp) > 1e-5 || abs(tint) > 1e-5);
+    vec3 wbNorm = vec3(1.0);
+    if (doWB) {
+      vec3 wb = vec3(exp(temp + tint * 0.30), exp(-tint * 0.65), exp(-temp + tint * 0.30));
+      wbNorm = wb / max(dot(wb, r2020Luma), 1e-4);
+    }
+    float expGain = (abs(uTonal.x) > 1e-5) ? exp2(uTonal.x * 2.0) : 1.0;
+
+    float refExp = max(uExps.w, 0.2);
+    float hAdj = uTonal.z;
+    float sAdj = uTonal.w;
+
+    vec3 neg2020 = max(srgbLinToRec2020(negLin), vec3(1e-6));
+    vec3 refMed  = max(uMedianRGB.xyz, vec3(1e-5));
+    vec3 rtExps  = uExps.xyz * refExp;
+    vec3 inv2020 = ((1.0 / 24.0) * sharpenFactor) * pow(neg2020 / refMed, -rtExps);
+    inv2020 = min(inv2020, vec3(1e4));
+
+    if (doWB) inv2020 *= wbNorm;
+    inv2020 *= expGain;
+    inv2020 = applyHighlightsShadows(inv2020, hAdj, sAdj, r2020Luma);
+
+    vec3 outPrimary;
+    if (uModes.x == 1) {
+      vec3 over = max(inv2020 - vec3(0.55), vec3(0.0));
+      vec3 soft2020 = min(inv2020, vec3(0.55)) + over / (vec3(1.0) + over / 0.45);
+      vec3 gSoft = linToSrgb(clamp(soft2020, 0.0, 1.0));
+      gSoft = clamp((gSoft * gSoft / (gSoft + 0.025)) * 1.025, 0.0, 1.0);
+      outPrimary = clamp(rec2020ToSrgbLin(srgbToLin(gSoft)), 0.0, 1.0);
+    } else {
+      vec3 g2020 = linToSrgb(clamp(inv2020, 0.0, 1.0));
+      g2020 = min(g2020 / 0.8854460194, vec3(1.0));
+      g2020 = rtToneCurve2(g2020);
+      outPrimary = clamp(rec2020ToSrgbLin(srgbToLin(g2020)), 0.0, 1.0);
+    }
+
+    vec3 outLin;
+    float unclippedW = clamp(uSpanRGB.w, 0.0, 1.0);
+    if (unclippedW < 0.999) {
+      vec3 t = clamp(negLin / max(uBaseRGB.xyz, vec3(0.01)), 1e-4, 1.0);
+      vec3 d = -log(t);
+      float nr = min(d.r / max(uSpanRGB.x, 1e-3), 2.5);
+      float ng = min(d.g / max(uSpanRGB.y, 1e-3), 2.5);
+      float nb = min(d.b / max(uSpanRGB.z, 1e-3), 2.5);
+      vec3 outClipped = exp(min(vec3(
+        -4.22 + 1.28 * ng + 1.92 * nb + 0.25 * nr,
+        -3.58 + 1.32 * ng + 0.98 * nb,
+        -3.72 - 0.25 * ng + 2.52 * nb
+      ) * refExp, vec3(12.0))) * sharpenFactor;
+      if (doWB) outClipped *= wbNorm;
+      outClipped *= expGain;
+      outClipped = applyHighlightsShadows(outClipped, hAdj, sAdj, srgbLuma);
+      outClipped = clamp(outClipped, 0.0, 1.0);
+      outLin = mix(outClipped, outPrimary, unclippedW);
+    } else {
+      outLin = outPrimary;
+    }
+
+    // Black point
+    float bAdj = uColor.x;
+    if (bAdj < -1e-5) {
+      float bp = -bAdj * 0.035;
+      outLin = max(outLin - vec3(bp), vec3(0.0)) / max(1.0 - bp, 0.5);
+    } else if (bAdj > 1e-5) {
+      outLin = outLin + bAdj * 0.025 * (vec3(1.0) - clamp(outLin * 4.0, 0.0, 1.0));
+    }
+
+    // B&W luminance or linear saturation
+    if (uModes.x == 2) {
+      float lumaLin = dot(clamp(outLin, 0.0, 1.0), srgbLuma);
+      outLin = vec3(lumaLin);
+    } else if (abs(uColor.w) > 1e-5) {
+      float lumaLin = dot(clamp(outLin, 0.0, 1.0), srgbLuma);
+      float satFactor = max(0.0, 1.0 + uColor.w);
+      outLin = max(mix(vec3(lumaLin), outLin, satFactor), vec3(0.0));
+    }
+
+    // Display sRGB + mostly luminance-preserving contrast S-curve
+    vec3 rgb = linToSrgb(clamp(outLin, 0.0, 1.0));
+    float contrast = uTonal.y;
+    if (abs(contrast) > 1e-5) {
+      if (contrast > 0.0) {
+        vec3 rgbS = applyScurve(rgb, contrast * 0.65, 0.48);
+        float l0 = max(dot(rgb, srgbLuma), 1e-4);
+        float l1 = applyScurve(vec3(l0), contrast * 0.65, 0.48).x;
+        vec3 rgbL = clamp(rgb * (l1 / l0), 0.0, 1.0);
+        rgb = mix(rgbL, rgbS, 0.30);
+      } else {
+        rgb = mix(rgb, vec3(0.48), -contrast * 0.45);
+      }
+    }
+
+    if (uModes.x == 2) {
+      rgb = vec3(dot(rgb, srgbLuma));
+    }
+
+    fragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+  }`;
+
+  // ---------- CPU Fallback Renderer (Exact parity with WebGL2 & MetalFilmProcessor) ----------
+
+  function smoothstep(e0, e1, x) {
+    const t = Math.min(Math.max((x - e0) / (e1 - e0), 0.0), 1.0);
+    return t * t * (3.0 - 2.0 * t);
+  }
+
+  function applyScurveScalar(v, strength, inflection) {
+    if (v > inflection) {
+      const d = Math.min(Math.max((1.0 - v) / Math.max(1.0 - inflection, 0.001), 0.0), 1.0);
+      return 1.0 - (1.0 - inflection) * Math.pow(d, 1.0 + strength);
+    }
+    const d = Math.min(Math.max(v / Math.max(inflection, 0.001), 0.0), 1.0);
+    return inflection * Math.pow(d, 1.0 + strength);
+  }
+
+  function applyHighlightsShadowsCPU(r, g, b, hAdj, sAdj, lwR, lwG, lwB) {
+    r = Math.min(Math.max(r, 0.0), 1e4);
+    g = Math.min(Math.max(g, 0.0), 1e4);
+    b = Math.min(Math.max(b, 0.0), 1e4);
+    if (Math.abs(hAdj) > 1e-5) {
+      if (hAdj < 0.0) {
+        const k = -hAdj * 4.5;
+        if (r > 0.06) { const ex = r - 0.06; r = 0.06 + ex / (1.0 + k * ex); }
+        if (g > 0.06) { const ex = g - 0.06; g = 0.06 + ex / (1.0 + k * ex); }
+        if (b > 0.06) { const ex = b - 0.06; b = 0.06 + ex / (1.0 + k * ex); }
+      } else {
+        const Y = Math.max(r * lwR + g * lwG + b * lwB, 1e-6);
+        const gain = Math.pow(2.0, hAdj * 1.15 * smoothstep(0.06, 0.35, Y));
+        r *= gain; g *= gain; b *= gain;
+      }
+    }
+    if (Math.abs(sAdj) > 1e-5) {
+      const Y = Math.max(r * lwR + g * lwG + b * lwB, 1e-6);
+      const sw = Math.pow(1.0 - Math.min(Math.max(Y / (Y + 0.07), 0.0), 1.0), 1.7);
+      const gain = Math.pow(2.0, sAdj * 1.6 * sw);
+      r *= gain; g *= gain; b *= gain;
+    }
+    return [Math.min(r, 1e4), Math.min(g, 1e4), Math.min(b, 1e4)];
+  }
+
+  function renderToImageDataCPU(srcFloats, srcW, srcH, u) {
+    const turns = u.modes[3];
+    const flip = u.modes[2] === 1;
+    const isConverted = u.modes[1] !== 0;
+    const model = u.modes[0];
+    const outW = (turns % 2 === 1) ? srcH : srcW;
+    const outH = (turns % 2 === 1) ? srcW : srcH;
+    const out = new Uint8ClampedArray(outW * outH * 4);
+
+    const sharpGain = Math.min(Math.max(u.sharpness * 0.55, -0.55), 1.10);
+    const doSharp = Math.abs(sharpGain) > 1e-4;
+    const refExp = Math.max(u.exps[3], 0.2);
+    const eR = u.exps[0] * refExp, eG = u.exps[1] * refExp, eB = u.exps[2] * refExp;
+    const mR = Math.max(u.medianRGB[0], 1e-5), mG = Math.max(u.medianRGB[1], 1e-5), mB = Math.max(u.medianRGB[2], 1e-5);
+    const baseR = Math.max(u.baseRGB[0], 0.01), baseG = Math.max(u.baseRGB[1], 0.01), baseB = Math.max(u.baseRGB[2], 0.01);
+    const unclippedW = Math.min(Math.max(u.spanRGB[3], 0.0), 1.0);
+
+    const temp = u.color[1] * 0.35, tint = u.color[2] * 0.30;
+    const doWB = Math.abs(temp) > 1e-5 || Math.abs(tint) > 1e-5;
+    let wbR = 1, wbG = 1, wbB = 1;
+    if (doWB) {
+      const wr = Math.exp(temp + tint * 0.30), wg = Math.exp(-tint * 0.65), wb = Math.exp(-temp + tint * 0.30);
+      const wl = Math.max(wr * 0.2627 + wg * 0.6780 + wb * 0.0593, 1e-4);
+      wbR = wr / wl; wbG = wg / wl; wbB = wb / wl;
+    }
+    const expGain = Math.abs(u.tonal[0]) > 1e-5 ? Math.pow(2.0, u.tonal[0] * 2.0) : 1.0;
+    const contrast = u.tonal[1], hAdj = u.tonal[2], sAdj = u.tonal[3];
+    const bAdj = u.color[0], satAdj = u.color[3];
+
+    function readLin(x, y) {
+      const i = (y * srcW + x) * 4;
+      return [srgbToLin(srcFloats[i]), srgbToLin(srcFloats[i + 1]), srgbToLin(srcFloats[i + 2])];
+    }
+
+    for (let gy = 0; gy < outH; gy++) {
+      for (let gidX = 0; gidX < outW; gidX++) {
+        const gx = flip ? ((outW - 1) - gidX) : gidX;
+        let sx = gx, sy = gy;
+        if (turns === 1) { sx = gy; sy = (srcH - 1) - gx; }
+        else if (turns === 2) { sx = (srcW - 1) - gx; sy = (srcH - 1) - gy; }
+        else if (turns === 3) { sx = (srcW - 1) - gy; sy = gx; }
+        sx = Math.min(Math.max(sx, 0), srcW - 1);
+        sy = Math.min(Math.max(sy, 0), srcH - 1);
+
+        const oIdx = (gy * outW + gidX) * 4;
+        if (!isConverted) {
+          const sIdx = (sy * srcW + sx) * 4;
+          out[oIdx]     = Math.round(Math.min(Math.max(srcFloats[sIdx], 0), 1) * 255);
+          out[oIdx + 1] = Math.round(Math.min(Math.max(srcFloats[sIdx + 1], 0), 1) * 255);
+          out[oIdx + 2] = Math.round(Math.min(Math.max(srcFloats[sIdx + 2], 0), 1) * 255);
+          out[oIdx + 3] = 255;
+          continue;
+        }
+
+        const nl = readLin(sx, sy);
+        let sharpenFactor = 1.0;
+        if (doSharp) {
+          const cL = Math.max(Math.max(nl[0], 0) * 0.35 + Math.max(nl[1], 0) * 0.55 + Math.max(nl[2], 0) * 0.10, 1e-4);
+          const l1 = readLin(Math.max(sx - 1, 0), sy);
+          const l2 = readLin(Math.min(sx + 1, srcW - 1), sy);
+          const l3 = readLin(sx, Math.max(sy - 1, 0));
+          const l4 = readLin(sx, Math.min(sy + 1, srcH - 1));
+          const bL = Math.max(0.25 * (
+            Math.max(l1[0] + l2[0] + l3[0] + l4[0], 0) * 0.35 +
+            Math.max(l1[1] + l2[1] + l3[1] + l4[1], 0) * 0.55 +
+            Math.max(l1[2] + l2[2] + l3[2] + l4[2], 0) * 0.10
+          ), 1e-4);
+          sharpenFactor = Math.exp(0.22 * Math.tanh(Math.log(bL / cL) / 0.22) * sharpGain);
+        }
+
+        const n2020 = srgbLinToRec2020(nl[0], nl[1], nl[2]);
+        const scale = (1.0 / 24.0) * sharpenFactor;
+        let iR = Math.min(scale * Math.pow(Math.max(n2020[0], 1e-6) / mR, -eR), 1e4);
+        let iG = Math.min(scale * Math.pow(Math.max(n2020[1], 1e-6) / mG, -eG), 1e4);
+        let iB = Math.min(scale * Math.pow(Math.max(n2020[2], 1e-6) / mB, -eB), 1e4);
+
+        if (doWB) { iR *= wbR; iG *= wbG; iB *= wbB; }
+        iR *= expGain; iG *= expGain; iB *= expGain;
+        [iR, iG, iB] = applyHighlightsShadowsCPU(iR, iG, iB, hAdj, sAdj, 0.2627, 0.6780, 0.0593);
+
+        let pR, pG, pB;
+        if (model === 1) {
+          const sFn = (v) => {
+            const ov = Math.max(v - 0.55, 0.0);
+            const sv = Math.min(v, 0.55) + ov / (1.0 + ov / 0.45);
+            const g = linToSrgb(sv);
+            return srgbToLin(Math.min(Math.max((g * g / (g + 0.025)) * 1.025, 0.0), 1.0));
+          };
+          const sr = rec2020ToSrgbLin(sFn(iR), sFn(iG), sFn(iB));
+          pR = Math.min(Math.max(sr[0], 0), 1);
+          pG = Math.min(Math.max(sr[1], 0), 1);
+          pB = Math.min(Math.max(sr[2], 0), 1);
+        } else {
+          const cFn = (v) => srgbToLin(rtToneCurve2Spline(Math.min(linToSrgb(v) / TONE_CURVE1_WHITE, 1.0)));
+          const sr = rec2020ToSrgbLin(cFn(iR), cFn(iG), cFn(iB));
+          pR = Math.min(Math.max(sr[0], 0), 1);
+          pG = Math.min(Math.max(sr[1], 0), 1);
+          pB = Math.min(Math.max(sr[2], 0), 1);
+        }
+
+        let oR = pR, oG = pG, oB = pB;
+        if (unclippedW < 0.999) {
+          const dR = -Math.log(Math.min(Math.max(nl[0] / baseR, 1e-4), 1.0));
+          const dG = -Math.log(Math.min(Math.max(nl[1] / baseG, 1e-4), 1.0));
+          const dB = -Math.log(Math.min(Math.max(nl[2] / baseB, 1e-4), 1.0));
+          const nr = Math.min(dR / u.spanRGB[0], 2.5);
+          const ng = Math.min(dG / u.spanRGB[1], 2.5);
+          const nb = Math.min(dB / u.spanRGB[2], 2.5);
+          let cR = Math.exp(Math.min((-4.22 + 1.28 * ng + 1.92 * nb + 0.25 * nr) * refExp, 12.0)) * sharpenFactor;
+          let cG = Math.exp(Math.min((-3.58 + 1.32 * ng + 0.98 * nb) * refExp, 12.0)) * sharpenFactor;
+          let cB = Math.exp(Math.min((-3.72 - 0.25 * ng + 2.52 * nb) * refExp, 12.0)) * sharpenFactor;
+          if (doWB) { cR *= wbR; cG *= wbG; cB *= wbB; }
+          cR *= expGain; cG *= expGain; cB *= expGain;
+          [cR, cG, cB] = applyHighlightsShadowsCPU(cR, cG, cB, hAdj, sAdj, 0.2126, 0.7152, 0.0722);
+          cR = Math.min(Math.max(cR, 0), 1); cG = Math.min(Math.max(cG, 0), 1); cB = Math.min(Math.max(cB, 0), 1);
+          oR = cR + (pR - cR) * unclippedW;
+          oG = cG + (pG - cG) * unclippedW;
+          oB = cB + (pB - cB) * unclippedW;
+        }
+
+        if (bAdj < -1e-5) {
+          const bp = -bAdj * 0.035;
+          const inv = 1.0 / Math.max(1.0 - bp, 0.5);
+          oR = Math.max(oR - bp, 0) * inv; oG = Math.max(oG - bp, 0) * inv; oB = Math.max(oB - bp, 0) * inv;
+        } else if (bAdj > 1e-5) {
+          oR += bAdj * 0.025 * (1.0 - Math.min(Math.max(oR * 4.0, 0), 1));
+          oG += bAdj * 0.025 * (1.0 - Math.min(Math.max(oG * 4.0, 0), 1));
+          oB += bAdj * 0.025 * (1.0 - Math.min(Math.max(oB * 4.0, 0), 1));
+        }
+
+        if (model === 2) {
+          const l = Math.min(Math.max(oR, 0), 1) * 0.2126 + Math.min(Math.max(oG, 0), 1) * 0.7152 + Math.min(Math.max(oB, 0), 1) * 0.0722;
+          oR = oG = oB = l;
+        } else if (Math.abs(satAdj) > 1e-5) {
+          const l = Math.min(Math.max(oR, 0), 1) * 0.2126 + Math.min(Math.max(oG, 0), 1) * 0.7152 + Math.min(Math.max(oB, 0), 1) * 0.0722;
+          const sf = Math.max(0.0, 1.0 + satAdj);
+          oR = Math.max(l + (oR - l) * sf, 0);
+          oG = Math.max(l + (oG - l) * sf, 0);
+          oB = Math.max(l + (oB - l) * sf, 0);
+        }
+
+        let r = linToSrgb(oR), g = linToSrgb(oG), b = linToSrgb(oB);
+        if (Math.abs(contrast) > 1e-5) {
+          if (contrast > 0) {
+            const st = contrast * 0.65;
+            const rS = applyScurveScalar(r, st, 0.48);
+            const gS = applyScurveScalar(g, st, 0.48);
+            const bS = applyScurveScalar(b, st, 0.48);
+            const l0 = Math.max(r * 0.2126 + g * 0.7152 + b * 0.0722, 1e-4);
+            const ratio = applyScurveScalar(l0, st, 0.48) / l0;
+            r = Math.min(Math.max(r * ratio, 0), 1) * 0.70 + rS * 0.30;
+            g = Math.min(Math.max(g * ratio, 0), 1) * 0.70 + gS * 0.30;
+            b = Math.min(Math.max(b * ratio, 0), 1) * 0.70 + bS * 0.30;
+          } else {
+            const f = -contrast * 0.45;
+            r = r + (0.48 - r) * f; g = g + (0.48 - g) * f; b = b + (0.48 - b) * f;
+          }
+        }
+        if (model === 2) {
+          const l = r * 0.2126 + g * 0.7152 + b * 0.0722;
+          r = g = b = l;
+        }
+
+        out[oIdx]     = Math.round(Math.min(Math.max(r, 0), 1) * 255);
+        out[oIdx + 1] = Math.round(Math.min(Math.max(g, 0), 1) * 255);
+        out[oIdx + 2] = Math.round(Math.min(Math.max(b, 0), 1) * 255);
+        out[oIdx + 3] = 255;
+      }
+    }
+    return { data: out, width: outW, height: outH };
+  }
+
+  // ---------- WebGL2 Engine Wrapper (with transparent Canvas2D fallback) ----------
+
+  let _probedMaxWebGL2Tex = null;
+
+  function probeWebGL2MaxTextureSize() {
+    if (_probedMaxWebGL2Tex !== null) return _probedMaxWebGL2Tex;
+    if (typeof document === "undefined" || typeof document.createElement !== "function") {
+      return 0;
+    }
+    try {
+      const c = document.createElement("canvas");
+      c.width = 1;
+      c.height = 1;
+      const gl = c.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false });
+      if (!gl) {
+        _probedMaxWebGL2Tex = 0;
+        return 0;
+      }
+      const vs = gl.createShader(gl.VERTEX_SHADER);
+      gl.shaderSource(vs, VERT_SRC);
+      gl.compileShader(vs);
+      const vsOk = !!gl.getShaderParameter(vs, gl.COMPILE_STATUS);
+
+      const fs = gl.createShader(gl.FRAGMENT_SHADER);
+      gl.shaderSource(fs, FRAG_SRC);
+      gl.compileShader(fs);
+      const fsOk = !!gl.getShaderParameter(fs, gl.COMPILE_STATUS);
+
+      let linkOk = false;
+      if (vsOk && fsOk) {
+        const prog = gl.createProgram();
+        gl.attachShader(prog, vs);
+        gl.attachShader(prog, fs);
+        gl.linkProgram(prog);
+        linkOk = !!gl.getProgramParameter(prog, gl.LINK_STATUS);
+        gl.deleteProgram(prog);
+      }
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+
+      const maxTex = linkOk ? (gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096) : 0;
+      const lose = gl.getExtension && gl.getExtension("WEBGL_lose_context");
+      if (lose) lose.loseContext();
+      _probedMaxWebGL2Tex = maxTex;
+      return maxTex;
+    } catch (_) {
+      _probedMaxWebGL2Tex = 0;
+      return 0;
+    }
+  }
+
+  class UnmaskRenderer {
+    constructor(canvas, options = {}) {
+      this.canvas = canvas;
+      this.gl = null;
+      this.program = null;
+      this.tex = null;
+      this.uniforms = null;
+      this.srcWidth = 0;
+      this.srcHeight = 0;
+      this.gpuWidth = 0;
+      this.gpuHeight = 0;
+      this.maxTexSize = 0;
+      this.srcFloats = null;
+      this.backend = "Canvas2D";
+      if (!options.forceCPU) {
+        // For real DOM canvases, probe shader compilation on a throwaway 1x1 canvas first
+        // so this.canvas is never locked to a failing WebGL2 context.
+        const isDomCanvas = typeof HTMLCanvasElement !== "undefined" && canvas instanceof HTMLCanvasElement;
+        if (!isDomCanvas || probeWebGL2MaxTextureSize() > 0) {
+          this._initWebGL2();
+        }
+      }
+    }
+
+    _initWebGL2() {
+      try {
+        const gl = this.canvas.getContext("webgl2", {
+          alpha: false,
+          antialias: false,
+          depth: false,
+          stencil: false,
+          preserveDrawingBuffer: true,
+        });
+        if (!gl) return;
+
+        const vs = gl.createShader(gl.VERTEX_SHADER);
+        gl.shaderSource(vs, VERT_SRC);
+        gl.compileShader(vs);
+        if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+          console.warn("Unmask VS error:", gl.getShaderInfoLog(vs));
+          return;
+        }
+
+        const fs = gl.createShader(gl.FRAGMENT_SHADER);
+        gl.shaderSource(fs, FRAG_SRC);
+        gl.compileShader(fs);
+        if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+          console.warn("Unmask FS error:", gl.getShaderInfoLog(fs));
+          return;
+        }
+
+        const prog = gl.createProgram();
+        gl.attachShader(prog, vs);
+        gl.attachShader(prog, fs);
+        gl.linkProgram(prog);
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+          console.warn("Unmask link error:", gl.getProgramInfoLog(prog));
+          return;
+        }
+
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+
+        this.gl = gl;
+        this.program = prog;
+        this.tex = gl.createTexture();
+        this.maxTexSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+        this.uniforms = {
+          uTex: gl.getUniformLocation(prog, "uTex"),
+          uSrcSize: gl.getUniformLocation(prog, "uSrcSize"),
+          uOutSize: gl.getUniformLocation(prog, "uOutSize"),
+          uBaseRGB: gl.getUniformLocation(prog, "uBaseRGB"),
+          uMedianRGB: gl.getUniformLocation(prog, "uMedianRGB"),
+          uSpanRGB: gl.getUniformLocation(prog, "uSpanRGB"),
+          uExps: gl.getUniformLocation(prog, "uExps"),
+          uTonal: gl.getUniformLocation(prog, "uTonal"),
+          uColor: gl.getUniformLocation(prog, "uColor"),
+          uSharpness: gl.getUniformLocation(prog, "uSharpness"),
+          uModes: gl.getUniformLocation(prog, "uModes"),
+        };
+        this.backend = "WebGL2 GPU";
+      } catch (err) {
+        console.warn("WebGL2 unavailable, falling back to Canvas2D:", err);
+        this.gl = null;
+        this.backend = "Canvas2D";
+      }
+    }
+
+    uploadSource(pixelsFloat32, width, height) {
+      this.srcFloats = pixelsFloat32;
+      this.srcWidth = width;
+      this.srcHeight = height;
+
+      if (this.gl && this.tex) {
+        const gl = this.gl;
+        const maxTex = this.maxTexSize || gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+        let uploadPixels = pixelsFloat32;
+        let uploadW = width;
+        let uploadH = height;
+        if (width > maxTex || height > maxTex) {
+          // A WebGL2-bound canvas cannot fall back to getContext("2d") per Canvas spec,
+          // so fit the GPU texture cleanly within MAX_TEXTURE_SIZE.
+          const fitted = downsampleFloatRGBA(pixelsFloat32, width, height, maxTex);
+          uploadPixels = fitted.pixels;
+          uploadW = fitted.width;
+          uploadH = fitted.height;
+        }
+        this.gpuWidth = uploadW;
+        this.gpuHeight = uploadH;
+
+        gl.bindTexture(gl.TEXTURE_2D, this.tex);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, uploadW, uploadH, 0, gl.RGBA, gl.FLOAT, uploadPixels);
+        if (gl.getError() !== gl.NO_ERROR) {
+          // Fallback to normalized RGBA8 texture if a driver rejects RGBA32F
+          const u8 = new Uint8Array(uploadW * uploadH * 4);
+          for (let i = 0; i < u8.length; i++) u8[i] = Math.round(Math.min(Math.max(uploadPixels[i], 0), 1) * 255);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, uploadW, uploadH, 0, gl.RGBA, gl.UNSIGNED_BYTE, u8);
+        }
+      }
+    }
+
+    render(recipe, stats) {
+      if (!this.srcFloats || this.srcWidth < 1 || this.srcHeight < 1) return { width: 0, height: 0 };
+      const u = buildUniforms(recipe, stats);
+      const turns = u.modes[3];
+
+      if (this.gl && this.program && this.gpuWidth > 0 && this.gpuHeight > 0) {
+        const outW = (turns % 2 === 1) ? this.gpuHeight : this.gpuWidth;
+        const outH = (turns % 2 === 1) ? this.gpuWidth : this.gpuHeight;
+        if (this.canvas.width !== outW) this.canvas.width = outW;
+        if (this.canvas.height !== outH) this.canvas.height = outH;
+
+        const gl = this.gl;
+        gl.viewport(0, 0, outW, outH);
+        gl.useProgram(this.program);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.tex);
+        gl.uniform1i(this.uniforms.uTex, 0);
+        gl.uniform2i(this.uniforms.uSrcSize, this.gpuWidth, this.gpuHeight);
+        gl.uniform2i(this.uniforms.uOutSize, outW, outH);
+        gl.uniform4fv(this.uniforms.uBaseRGB, u.baseRGB);
+        gl.uniform4fv(this.uniforms.uMedianRGB, u.medianRGB);
+        gl.uniform4fv(this.uniforms.uSpanRGB, u.spanRGB);
+        gl.uniform4fv(this.uniforms.uExps, u.exps);
+        gl.uniform4fv(this.uniforms.uTonal, u.tonal);
+        gl.uniform4fv(this.uniforms.uColor, u.color);
+        gl.uniform1f(this.uniforms.uSharpness, u.sharpness);
+        gl.uniform4iv(this.uniforms.uModes, u.modes);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        return { width: outW, height: outH };
+      }
+
+      const outW = (turns % 2 === 1) ? this.srcHeight : this.srcWidth;
+      const outH = (turns % 2 === 1) ? this.srcWidth : this.srcHeight;
+      if (this.canvas.width !== outW) this.canvas.width = outW;
+      if (this.canvas.height !== outH) this.canvas.height = outH;
+
+      const ctx = this.canvas.getContext("2d");
+      if (!ctx) {
+        throw new Error("Canvas2D context unavailable on target canvas");
+      }
+      const res = renderToImageDataCPU(this.srcFloats, this.srcWidth, this.srcHeight, u);
+      ctx.putImageData(new ImageData(res.data, res.width, res.height), 0, 0);
+      return { width: outW, height: outH };
+    }
+
+    computeHistogram() {
+      const hw = 160, hh = 120;
+      if (!this._histCanvas) {
+        this._histCanvas = document.createElement("canvas");
+        this._histCanvas.width = hw;
+        this._histCanvas.height = hh;
+        this._histCtx = this._histCanvas.getContext("2d", { willReadFrequently: true });
+      }
+      this._histCtx.drawImage(this.canvas, 0, 0, hw, hh);
+      const data = this._histCtx.getImageData(0, 0, hw, hh).data;
+      const rBins = new Float32Array(64);
+      const gBins = new Float32Array(64);
+      const bBins = new Float32Array(64);
+      const lBins = new Float32Array(64);
+
+      const x0 = Math.floor(hw * 0.06), x1 = Math.floor(hw * 0.94);
+      const y0 = Math.floor(hh * 0.06), y1 = Math.floor(hh * 0.94);
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const i = (y * hw + x) * 4;
+          const r = data[i] >> 2;
+          const g = data[i + 1] >> 2;
+          const b = data[i + 2] >> 2;
+          const l = Math.min(63, Math.max(0, Math.floor((r * 30 + g * 59 + b * 11) / 100)));
+          rBins[r]++; gBins[g]++; bBins[b]++; lBins[l]++;
+        }
+      }
+      let mx = 1.0;
+      for (let i = 0; i < 64; i++) {
+        if (rBins[i] > mx) mx = rBins[i];
+        if (gBins[i] > mx) mx = gBins[i];
+        if (bBins[i] > mx) mx = bBins[i];
+        if (lBins[i] > mx) mx = lBins[i];
+      }
+      for (let i = 0; i < 64; i++) {
+        rBins[i] /= mx; gBins[i] /= mx; bBins[i] /= mx; lBins[i] /= mx;
+      }
+      return { rBins, gBins, bBins, lBins };
+    }
+  }
+
+  // ---------- Pure-JS 8-bit / 16-bit Baseline TIFF Decoder (Uncompressed & PackBits) ----------
+
+  function decodePackBits(src, offset, byteCount, expectedBytes) {
+    const out = new Uint8Array(expectedBytes);
+    let sp = offset;
+    const end = Math.min(src.length, offset + byteCount);
+    let dp = 0;
+    while (sp < end && dp < expectedBytes) {
+      let n = src[sp++];
+      if (n > 127) n -= 256;
+      if (n >= 0) {
+        const count = n + 1;
+        for (let k = 0; k < count && sp < end && dp < expectedBytes; k++) out[dp++] = src[sp++];
+      } else if (n !== -128) {
+        const count = -n + 1;
+        const val = src[sp++];
+        for (let k = 0; k < count && dp < expectedBytes; k++) out[dp++] = val;
+      }
+    }
+    return out;
+  }
+
+  function applyEXIFOrientationFloats(src, w, h, orient) {
+    if (!orient || orient === 1) return { pixels: src, width: w, height: h };
+    const swapped = (orient >= 5 && orient <= 8);
+    const outW = swapped ? h : w;
+    const outH = swapped ? w : h;
+    const dst = new Float32Array(outW * outH * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let dx = x, dy = y;
+        if (orient === 2) { dx = w - 1 - x; }
+        else if (orient === 3) { dx = w - 1 - x; dy = h - 1 - y; }
+        else if (orient === 4) { dy = h - 1 - y; }
+        else if (orient === 5) { dx = y; dy = x; }
+        else if (orient === 6) { dx = h - 1 - y; dy = x; }
+        else if (orient === 7) { dx = h - 1 - y; dy = w - 1 - x; }
+        else if (orient === 8) { dx = y; dy = w - 1 - x; }
+        const si = (y * w + x) * 4;
+        const di = (dy * outW + dx) * 4;
+        dst[di] = src[si]; dst[di + 1] = src[si + 1]; dst[di + 2] = src[si + 2]; dst[di + 3] = 1.0;
+      }
+    }
+    return { pixels: dst, width: outW, height: outH };
+  }
+
+  function decodeTIFF(arrayBuffer) {
+    const dv = new DataView(arrayBuffer);
+    const u8 = new Uint8Array(arrayBuffer);
+    if (dv.byteLength < 8) return null;
+
+    const b0 = dv.getUint8(0), b1 = dv.getUint8(1);
+    const little = (b0 === 0x49 && b1 === 0x49);
+    const big = (b0 === 0x4d && b1 === 0x4d);
+    if (!little && !big) return null;
+    if (dv.getUint16(2, little) !== 42) return null;
+
+    const ifdOff = dv.getUint32(4, little);
+    if (ifdOff + 2 > dv.byteLength) return null;
+    const numEntries = dv.getUint16(ifdOff, little);
+
+    const tags = {};
+    const neededTags = new Set([256, 257, 258, 259, 262, 273, 274, 277, 278, 279, 284, 339]);
+    const typeSizes = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8 };
+
+    function readValues(type, count, valOff) {
+      const sz = typeSizes[type] || 1;
+      const total = sz * count;
+      if (total < 0) return [];
+      const base = total <= 4 ? valOff : dv.getUint32(valOff, little);
+      if (base < 0 || base + total > dv.byteLength) return [];
+      const arr = [];
+      for (let i = 0; i < count; i++) {
+        const p = base + i * sz;
+        if (p + sz > dv.byteLength) break;
+        if (type === 1 || type === 2 || type === 7) arr.push(dv.getUint8(p));
+        else if (type === 6) arr.push(dv.getInt8(p));
+        else if (type === 3) arr.push(dv.getUint16(p, little));
+        else if (type === 8) arr.push(dv.getInt16(p, little));
+        else if (type === 4) arr.push(dv.getUint32(p, little));
+        else if (type === 9) arr.push(dv.getInt32(p, little));
+        else if (type === 5) arr.push(dv.getUint32(p, little) / (dv.getUint32(p + 4, little) || 1));
+        else if (type === 10) arr.push(dv.getInt32(p, little) / (dv.getInt32(p + 4, little) || 1));
+        else if (type === 11) arr.push(dv.getFloat32(p, little));
+        else if (type === 12) arr.push(dv.getFloat64(p, little));
+        else arr.push(dv.getUint8(p));
+      }
+      return arr;
+    }
+
+    for (let i = 0; i < numEntries; i++) {
+      const ep = ifdOff + 2 + i * 12;
+      if (ep + 12 > dv.byteLength) break;
+      const tag = dv.getUint16(ep, little);
+      if (!neededTags.has(tag)) continue;
+      const type = dv.getUint16(ep + 2, little);
+      const count = dv.getUint32(ep + 4, little);
+      tags[tag] = readValues(type, count, ep + 8);
+    }
+
+    const width = tags[256] ? tags[256][0] : 0;
+    const height = tags[257] ? tags[257][0] : 0;
+    const bpsArr = tags[258] || [8];
+    const bps = bpsArr[0];
+    const compression = tags[259] ? tags[259][0] : 1;
+    const photo = tags[262] ? tags[262][0] : 2;
+    const stripOffsets = tags[273] || [];
+    const orientation = tags[274] ? tags[274][0] : 1;
+    const spp = tags[277] ? tags[277][0] : bpsArr.length;
+    const rowsPerStrip = tags[278] ? tags[278][0] : height;
+    const stripByteCounts = tags[279] || [];
+    const planar = tags[284] ? tags[284][0] : 1;
+    const sampleFormat = tags[339] ? tags[339][0] : 1; // 1 = uint, 3 = IEEE float
+
+    if (width < 1 || height < 1 || stripOffsets.length === 0) return null;
+    if (planar !== 1) return null;
+    if (compression !== 1 && compression !== 32773) return null;
+    if (bps !== 8 && bps !== 16 && !(bps === 32 && sampleFormat === 3)) return null;
+    if (photo !== 1 && photo !== 2 && photo !== 0) return null;
+
+    const pixels = new Float32Array(width * height * 4);
+    const bytesPerSample = bps / 8;
+    const rowBytes = width * spp * bytesPerSample;
+    let curY = 0;
+
+    for (let s = 0; s < stripOffsets.length && curY < height; s++) {
+      const stripRows = Math.min(rowsPerStrip, height - curY);
+      const expected = stripRows * rowBytes;
+      const off = stripOffsets[s];
+      const cnt = stripByteCounts[s] || expected;
+      const stripBuf = (compression === 32773)
+        ? decodePackBits(u8, off, cnt, expected)
+        : u8.subarray(off, Math.min(u8.length, off + expected));
+      const sdv = new DataView(stripBuf.buffer, stripBuf.byteOffset, stripBuf.byteLength);
+
+      for (let ry = 0; ry < stripRows; ry++) {
+        const y = curY + ry;
+        for (let x = 0; x < width; x++) {
+          const base = ry * rowBytes + x * spp * bytesPerSample;
+          const readCh = (ch) => {
+            const p = base + ch * bytesPerSample;
+            if (p + bytesPerSample > stripBuf.byteLength) return 0;
+            if (bps === 8) return stripBuf[p] / 255.0;
+            if (bps === 16) return sdv.getUint16(p, little) / 65535.0;
+            return sdv.getFloat32(p, little);
+          };
+          let r, g, b;
+          if (spp === 1 || photo === 0 || photo === 1) {
+            let v = readCh(0);
+            if (photo === 0) v = 1.0 - v;
+            r = g = b = v;
+          } else {
+            r = readCh(0); g = readCh(1); b = readCh(2);
+          }
+          const oi = (y * width + x) * 4;
+          pixels[oi] = r; pixels[oi + 1] = g; pixels[oi + 2] = b; pixels[oi + 3] = 1.0;
+        }
+      }
+      curY += stripRows;
+    }
+
+    return applyEXIFOrientationFloats(pixels, width, height, orientation);
+  }
+
+  // ---------- Image Loader (JPEG / PNG / WebP / 8- & 16-bit TIFF) ----------
+
+  function downsampleFloatRGBA(src, srcW, srcH, maxDim) {
+    const scale = Math.min(1.0, maxDim / Math.max(srcW, srcH));
+    if (scale >= 0.999) return { pixels: src, width: srcW, height: srcH };
+    const dstW = Math.max(1, Math.round(srcW * scale));
+    const dstH = Math.max(1, Math.round(srcH * scale));
+    const dst = new Float32Array(dstW * dstH * 4);
+    for (let dy = 0; dy < dstH; dy++) {
+      const y0 = Math.floor((dy * srcH) / dstH);
+      const y1 = Math.min(srcH, Math.max(y0 + 1, Math.floor(((dy + 1) * srcH) / dstH)));
+      for (let dx = 0; dx < dstW; dx++) {
+        const x0 = Math.floor((dx * srcW) / dstW);
+        const x1 = Math.min(srcW, Math.max(x0 + 1, Math.floor(((dx + 1) * srcW) / dstW)));
+        let sr = 0, sg = 0, sb = 0, n = 0;
+        for (let sy = y0; sy < y1; sy++) {
+          const ro = sy * srcW;
+          for (let sx = x0; sx < x1; sx++) {
+            const si = (ro + sx) * 4;
+            sr += src[si]; sg += src[si + 1]; sb += src[si + 2]; n++;
+          }
+        }
+        const di = (dy * dstW + dx) * 4;
+        dst[di] = sr / n; dst[di + 1] = sg / n; dst[di + 2] = sb / n; dst[di + 3] = 1.0;
+      }
+    }
+    return { pixels: dst, width: dstW, height: dstH };
+  }
+
+  async function decodeViaBrowserImage(blobOrUrl) {
+    let url = typeof blobOrUrl === "string" ? blobOrUrl : URL.createObjectURL(blobOrUrl);
+    const shouldRevoke = typeof blobOrUrl !== "string";
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Browser could not decode image"));
+        el.src = url;
+      });
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      if (w < 1 || h < 1) throw new Error("Empty image dimensions");
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      // Composite transparent PNGs over opaque black so borders invert cleanly to white
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const imgData = ctx.getImageData(0, 0, w, h).data;
+      const floats = new Float32Array(w * h * 4);
+      const inv255 = 1.0 / 255.0;
+      for (let i = 0; i < w * h; i++) {
+        const k = i * 4;
+        floats[k]     = imgData[k] * inv255;
+        floats[k + 1] = imgData[k + 1] * inv255;
+        floats[k + 2] = imgData[k + 2] * inv255;
+        floats[k + 3] = 1.0;
+      }
+      return { pixels: floats, width: w, height: h, nativeWidth: w, nativeHeight: h, bitDepth: 8 };
+    } finally {
+      if (shouldRevoke) URL.revokeObjectURL(url);
+    }
+  }
+
+  async function decodeFile(file) {
+    const ext = (file.name.split(".").pop() || "").toLowerCase();
+    if (ext === "tif" || ext === "tiff") {
+      const buf = await file.arrayBuffer();
+      const tiff = decodeTIFF(buf);
+      if (tiff) {
+        return {
+          pixels: tiff.pixels,
+          width: tiff.width,
+          height: tiff.height,
+          nativeWidth: tiff.width,
+          nativeHeight: tiff.height,
+          bitDepth: 16,
+        };
+      }
+      // Fallback to native browser TIFF decoding (e.g. Safari supports LZW/Deflate TIFFs natively)
+      return decodeViaBrowserImage(file);
+    }
+    return decodeViaBrowserImage(file);
+  }
+
+  async function exportProcessedBlob(fullFloats, fullW, fullH, recipe, stats, format, quality, scaleFactor) {
+    const clampedScale = Math.min(Math.max(scaleFactor, 0.25), 1.0);
+    const maxDim = Math.max(16, Math.round(Math.max(fullW, fullH) * clampedScale));
+    const scaled = clampedScale >= 0.995
+      ? { pixels: fullFloats, width: fullW, height: fullH }
+      : downsampleFloatRGBA(fullFloats, fullW, fullH, maxDim);
+
+    const maxTex = probeWebGL2MaxTextureSize();
+    const forceCPU = maxTex === 0 || scaled.width > maxTex || scaled.height > maxTex;
+    const offscreen = document.createElement("canvas");
+    const renderer = new UnmaskRenderer(offscreen, { forceCPU });
+    renderer.uploadSource(scaled.pixels, scaled.width, scaled.height);
+    const dims = renderer.render(recipe, stats);
+
+    const mime = format === "png" ? "image/png" : "image/jpeg";
+    const q = format === "png" ? undefined : Math.min(Math.max(quality, 0.50), 1.0);
+    const blob = await new Promise((resolve, reject) => {
+      offscreen.toBlob((b) => (b ? resolve(b) : reject(new Error("Export failed"))), mime, q);
+    });
+    // Explicitly release temporary WebGL context
+    if (renderer.gl) {
+      if (renderer.tex) renderer.gl.deleteTexture(renderer.tex);
+      const lose = renderer.gl.getExtension("WEBGL_lose_context");
+      if (lose) lose.loseContext();
+    }
+    return { blob, width: dims.width, height: dims.height };
+  }
+
+  global.UnmaskConverter = {
+    EXP_R, EXP_G, EXP_B,
+    srgbToLin,
+    linToSrgb,
+    srgbLinToRec2020,
+    rec2020ToSrgbLin,
+    rtToneCurve2Spline,
+    analyzeFrame,
+    isNeutralSilverBW,
+    sourceCoordinates,
+    sampleFilmBase,
+    defaultRecipe,
+    buildUniforms,
+    renderToImageDataCPU,
+    UnmaskRenderer,
+    decodeTIFF,
+    decodeFile,
+    decodeViaBrowserImage,
+    downsampleFloatRGBA,
+    exportProcessedBlob,
+  };
+})(typeof window !== "undefined" ? window : globalThis);

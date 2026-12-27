@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+Unmask.app/
+Positiv.app/
+*.dmg
+*.xcarchive
+*.xcuserdata/
+.swiftpm/
+website-previews/
+.cloudflare/
