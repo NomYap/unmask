@@ -6,6 +6,7 @@
 - Source Code: https://github.com/NomYap/unmask
 - macOS Releases: https://github.com/NomYap/unmask/releases/latest
 - License: GNU General Public License v3.0 (GPLv3) — https://github.com/NomYap/unmask/blob/main/LICENSE
+- Third-Party Open-Source Notices (LibRaw LGPL-2.1/CDDL-1.0 & libraw-wasm MIT): https://unmaskfilm.com/wasm/THIRD_PARTY_LICENSES.txt
 - Optional Support: https://buymeacoffee.com/paymon
 
 ## What Unmask Does
@@ -14,11 +15,11 @@ Unmask converts camera-scanned 35mm and medium-format C-41 color negatives and b
 
 - **Colour Science**: Camera-agnostic linear-light decoding into Rec.2020, central-60% per-channel median normalization (automatically excluding black film holders and white backlight holes), automatic neutral Silver B&W negative detection, power-law emulsion inversion, and analytical natural cubic tone curves with extended highlight headroom.
 - **Modes**: `Colour`, `Colour (Soft)` (gentler highlight/shadow roll-off for grading latitude), and `Black & White`.
-- **100% Local & Private**: Zero cloud uploads, zero accounts, zero telemetry, zero subscriptions.
+- **100% Local & Private**: Zero cloud uploads, zero accounts, zero telemetry, zero third-party network requests (self-hosted fonts), zero subscriptions.
 
 ## Platforms
 
-- **Web Studio (unmaskfilm.com — Windows, Linux & macOS)**: Runs 100% client-side in WebGL2 (with automatic Canvas2D fallback) plus a strictly lazy-loaded WebAssembly RAW decoder for 14-bit camera RAW scans (`.NEF`, `.CR3`, `.CR2`, `.ARW`, `.DNG`, `.RAF`, `.ORF`, `.RW2`, `.PEF`) alongside JPEG, PNG, WebP, and 8/16-bit TIFF. Includes an adaptive multi-frame roll filmstrip (LRU memory-managed for 36-frame rolls), opt-in **Roll Analysis**, Undo/Redo, Copy/Paste/Sync, Pick Base eyedropper, Before/After toggle, collapsible Film Metadata & Naming, **48bpp 16-bit RGB TIFF** (with sRGB ICC profile) and **JPEG with EXIF Film Metadata** export, direct Save-to-Folder (Chrome/Edge) or batch `.zip` export, and installable offline PWA support.
+- **Web Studio (unmaskfilm.com — Windows, Linux & macOS)**: Runs 100% client-side in WebGL2 (with automatic Canvas2D fallback) plus a strictly lazy-loaded WebAssembly RAW decoder for 14-bit camera RAW scans (`.NEF`, `.CR3`, `.CR2`, `.ARW`, `.DNG`, `.RAF`, `.ORF`, `.RW2`, `.PEF`) alongside JPEG, PNG, WebP, and uncompressed, LZW, or Deflate-compressed 8/16-bit scanner TIFFs (VueScan, SilverFast, Epson Scan, Lightroom). Includes an adaptive multi-frame roll filmstrip (LRU memory-managed for 36-frame rolls), opt-in **Roll Analysis**, Undo/Redo, Copy/Paste/Sync, Pick Base eyedropper, Before/After toggle, collapsible Film Metadata & Naming, GPU-accelerated **48bpp 16-bit RGB TIFF** (with sRGB ICC profile), lossless **PNG**, and **JPEG with EXIF Film Metadata** (including Unicode `UserComment`) export, direct Save-to-Folder (Chrome/Edge) or streaming ZIP64 batch `.zip` export, and installable offline PWA support.
 - **Native macOS App (Unmask.app)**: Apple Silicon (macOS 14+), written in native SwiftUI + Metal. Uses native `CIRAWFilter` + Metal GPU to export 24 MP 6000×4000 RAW positives in ~0.35s, includes Finder Open With…, Recent Rolls, Roll Analysis, 16-bit RGB TIFF and JPEG export with EXIF/TIFF/IPTC Film Metadata, multi-select filmstrip Copy/Paste/Sync, Undo/Redo, and internal recipe storage in `~/Library/Application Support/Unmask/Recipes/` (zero sidecar clutter in scan folders).
 
 ## Installing Unsigned macOS Releases

@@ -8,6 +8,7 @@ import initializeLibRawWasm from "./wasm/libraw.mjs";
 let modPromise = null;
 let mod = null;
 let lr = 0;
+let wasmAborted = false;
 
 function linToExtendedSrgb(c) {
   if (!Number.isFinite(c)) return 0.0;
@@ -42,7 +43,11 @@ async function ensureModule(id) {
         throw new Error(`Failed to load RAW engine (${resp.status})`);
       }
       const wasmBytes = await resp.arrayBuffer();
+      wasmAborted = false;
       const instance = await initializeLibRawWasm({
+        onAbort() {
+          wasmAborted = true;
+        },
         instantiateWasm(imports, receiveInstance) {
           WebAssembly.instantiate(wasmBytes, imports).then(
             (res) => receiveInstance(res.instance, res.module),
@@ -101,8 +106,14 @@ function decodeRawBuffer(arrayBuffer, options, id) {
     checkCode(mod._libraw_open_buffer(lr, inputPtr, byteLen), "open");
 
     // Read native geometry & camera metadata (refetch HEAPU8/DataView after any WASM call)
-    const nativeWidth = mod._libraw_get_iwidth(lr) | 0;
-    const nativeHeight = mod._libraw_get_iheight(lr) | 0;
+    // _libraw_get_iwidth/iheight report unrotated sensor dimensions while dcraw_make_mem_image
+    // applies EXIF orientation; swap native axes when flip is 4..7 (EXIF Orientations 5..8).
+    const rawNativeWidth = mod._libraw_get_iwidth(lr) | 0;
+    const rawNativeHeight = mod._libraw_get_iheight(lr) | 0;
+    const flip = mod._libraw_get_flip ? (mod._libraw_get_flip(lr) | 0) : 0;
+    const swapAxes = flip >= 4 && flip <= 7;
+    const nativeWidth = swapAxes ? rawNativeHeight : rawNativeWidth;
+    const nativeHeight = swapAxes ? rawNativeWidth : rawNativeHeight;
 
     let make = "", model = "", lens = "", iso = 0, timestamp = 0;
     const ipPtr = mod._libraw_get_iparams ? mod._libraw_get_iparams(lr) : 0;
@@ -271,6 +282,16 @@ function decodeRawBuffer(arrayBuffer, options, id) {
   }
 }
 
+function isFatalWasmError(err) {
+  if (wasmAborted) return true;
+  if (!err) return false;
+  if (typeof WebAssembly !== "undefined" && err instanceof WebAssembly.RuntimeError) return true;
+  const name = String(err.name || "");
+  const msg = String(err.message || err);
+  if (name === "RuntimeError" || name === "ExitStatus") return true;
+  return /\bAborted\b|RuntimeError|unreachable|memory access out of bounds|table index is out of bounds|divide by zero/i.test(msg);
+}
+
 self.onmessage = async (event) => {
   const msg = event.data;
   if (!msg || msg.type !== "decode") return;
@@ -294,9 +315,17 @@ self.onmessage = async (event) => {
       [result.pixels.buffer]
     );
   } catch (err) {
+    const fatal = isFatalWasmError(err);
+    if (fatal) {
+      mod = null;
+      lr = 0;
+      modPromise = null;
+      wasmAborted = false;
+    }
     self.postMessage({
       id,
       type: "error",
+      fatal,
       message: err && err.message ? err.message : String(err),
     });
   }

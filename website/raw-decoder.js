@@ -1,4 +1,4 @@
-/* Unmask Lazy-Loaded Camera RAW Decoder Bridge (< 4 KB, Zero Eager WASM Fetch) */
+/* Unmask Lazy-Loaded Camera RAW Decoder Bridge (< 5 KB, Zero Eager WASM Fetch) */
 (function (global) {
   "use strict";
 
@@ -11,6 +11,8 @@
   let engineLoaded = false;
   let nextId = 1;
   let queue = Promise.resolve();
+  const pending = new Set();
+  let releaseWhenIdle = false;
 
   function isRawFile(fileOrName) {
     const name = typeof fileOrName === "string" ? fileOrName : (fileOrName && fileOrName.name) || "";
@@ -25,6 +27,31 @@
       try { worker.terminate(); } catch (_) {}
       worker = null;
     }
+  }
+
+  // Terminates the idle worker so grown WASM linear memory (450 MB - 1 GB) returns to the OS.
+  // If a decode is in flight, defers termination until all pending decodes finish.
+  function releaseMemory() {
+    if (pending.size === 0) {
+      releaseWhenIdle = false;
+      terminate();
+    } else {
+      releaseWhenIdle = true;
+    }
+  }
+
+  function maybeReleaseIdleWorker() {
+    if (releaseWhenIdle && pending.size === 0) {
+      releaseWhenIdle = false;
+      terminate();
+    }
+  }
+
+  function isFatalErrorPayload(d) {
+    if (!d) return false;
+    if (d.fatal) return true;
+    const msg = String(d.message || "");
+    return /\bAborted\b|RuntimeError|unreachable|memory access out of bounds|table index is out of bounds/i.test(msg);
   }
 
   function makeAbortError() {
@@ -58,6 +85,7 @@
       const cleanup = () => {
         w.removeEventListener("message", onMsg);
         w.removeEventListener("error", onErr);
+        w.removeEventListener("messageerror", onErr);
         if (signal) signal.removeEventListener("abort", onAbort);
       };
       const onAbort = () => {
@@ -90,12 +118,17 @@
             metadata: d.metadata || { make: "", model: "", lens: "", iso: 0, timestamp: 0 },
           });
         } else {
+          // If WASM trapped/aborted, kill the poisoned worker so the next decode respawns fresh
+          if (isFatalErrorPayload(d)) {
+            terminate();
+          }
           reject(new Error(d.message || "Failed to decode RAW file"));
         }
       };
 
       w.addEventListener("message", onMsg);
       w.addEventListener("error", onErr);
+      w.addEventListener("messageerror", onErr);
       if (signal) signal.addEventListener("abort", onAbort, { once: true });
       w.postMessage({
         id, type: "decode", buffer: ab,
@@ -105,10 +138,17 @@
   }
 
   function decodeRawFile(file, options) {
-    const run = queue.then(() => runSingleDecode(file, options), () => runSingleDecode(file, options));
+    const token = {};
+    pending.add(token);
+    releaseWhenIdle = false;
+    const execute = () => runSingleDecode(file, options).finally(() => {
+      pending.delete(token);
+      maybeReleaseIdleWorker();
+    });
+    const run = queue.then(execute, execute);
     queue = run.catch(() => {});
     return run;
   }
 
-  global.UnmaskRawDecoder = { RAW_EXTENSIONS, isRawFile, isEngineLoaded, decodeRawFile, terminate };
+  global.UnmaskRawDecoder = { RAW_EXTENSIONS, isRawFile, isEngineLoaded, decodeRawFile, terminate, releaseMemory };
 })(typeof window !== "undefined" ? window : globalThis);

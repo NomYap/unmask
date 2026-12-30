@@ -8,6 +8,7 @@
   <meta name="theme-color" content="#FAF8F4" />
   <link rel="canonical" href="https://unmaskfilm.com/" />
   <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="llms-txt" href="/llms.txt" />
 
   <!-- Open Graph & Social -->
   <meta property="og:type" content="website" />
@@ -15,26 +16,24 @@
   <meta property="og:site_name" content="Unmask" />
   <meta property="og:title" content="Unmask — Free Film Negative Converter for Browser &amp; Mac" />
   <meta property="og:description" content="Convert 14-bit Camera RAW (.NEF, .CR3, .ARW, .DNG), TIFF &amp; JPEG film negatives with Roll Analysis, 16-bit TIFF &amp; EXIF metadata — 100% locally in your browser or on Apple Silicon via Metal GPU. Free &amp; GPLv3." />
-  <meta property="og:image" content="https://unmaskfilm.com/assets/sample-positive.jpg" />
-  <meta property="og:image:width" content="1400" />
-  <meta property="og:image:height" content="933" />
-  <meta property="og:image:alt" content="35mm C-41 film photograph of lush botanical greenery converted from a negative by Unmask" />
+  <meta property="og:image" content="https://unmaskfilm.com/assets/og-card.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:type" content="image/jpeg" />
+  <meta property="og:image:alt" content="Split view of an orange C-41 35mm film negative converted locally into a natural colour positive in Unmask" />
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Unmask — Free Film Negative Converter for Browser &amp; Mac" />
   <meta name="twitter:description" content="Convert RAW, TIFF &amp; JPEG C-41 &amp; B&amp;W film negatives locally in your browser or with the native macOS Metal app. Free &amp; GPLv3 open source." />
-  <meta name="twitter:image" content="https://unmaskfilm.com/assets/sample-positive.jpg" />
+  <meta name="twitter:image" content="https://unmaskfilm.com/assets/og-card.jpg" />
+  <meta name="twitter:image:alt" content="Split view of an orange C-41 35mm film negative converted locally into a natural colour positive in Unmask" />
 
   <link rel="icon" type="image/png" href="./assets/favicon.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
 
-  <!-- Editorial typography (falls back gracefully to Iowan Old Style / system sans / SF Mono offline) -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
-
-  <link rel="stylesheet" href="./styles.css" />
+  <!-- Self-hosted Latin WOFF2 typography declared in styles.css (zero third-party requests) -->
+  <link rel="stylesheet" href="./styles.css?v=0.2.1" />
 
   <script type="application/ld+json">
   {
@@ -49,7 +48,7 @@
     "license": "https://www.gnu.org/licenses/gpl-3.0.en.html",
     "applicationCategory": "PhotographyApplication",
     "operatingSystem": "Web Browser (Windows, Linux, macOS — WebGL2 + WebAssembly), macOS 14.0+ (Apple Silicon)",
-    "softwareVersion": "0.2.0",
+    "softwareVersion": "0.2.1",
     "isAccessibleForFree": true,
     "offers": {
       "@type": "Offer",
@@ -60,7 +59,7 @@
       "1-Click Rec.2020 C-41 power-law film negative inversion and automatic Silver B&W detection",
       "100% local in-browser Camera RAW decoding (.NEF, .CR3, .CR2, .ARW, .DNG, .RAF, .ORF, .RW2) via lazy-loaded WebAssembly",
       "Multi-frame roll filmstrip with opt-in Roll Analysis, Undo/Redo, Copy/Paste, and Sync",
-      "48bpp 16-bit RGB TIFF (with sRGB ICC profile) and JPEG export with embedded EXIF Film Metadata",
+      "48bpp 16-bit RGB TIFF (with sRGB ICC profile), lossless PNG, and JPEG export with embedded EXIF Film Metadata",
       "Direct Save-to-Folder and batch ZIP export, plus installable offline PWA",
       "Native Apple Silicon macOS Metal GPU app for 0.35s 24 MP RAW exports and Finder integration"
     ]
@@ -68,7 +67,7 @@
   </script>
 </head>
 <body id="top">
-  <a class="skip-link" href="#main">Skip to converter</a>
+  <a class="skip-link" href="#studio">Skip to studio</a>
 
   <!-- Quiet Translucent Archival Masthead -->
   <header class="masthead">
@@ -116,7 +115,7 @@
     <!-- Clean Converter Studio -->
     <section class="studio-section" id="studio" aria-label="In-browser negative converter">
       <div class="wrap wrap-wide">
-        <div class="studio-frame">
+        <div class="studio-frame studio-shell" id="studioShell">
           <!-- Compact Single-Row Toolbar -->
           <div class="studio-toolbar">
             <div class="toolbar-group">
@@ -131,9 +130,9 @@
             </div>
 
             <div class="mode-seg" role="group" aria-label="Conversion mode">
-              <button type="button" class="mode-seg-btn active" data-mode="0" disabled>Colour</button>
-              <button type="button" class="mode-seg-btn" data-mode="1" disabled>Soft</button>
-              <button type="button" class="mode-seg-btn" data-mode="2" disabled>B&amp;W</button>
+              <button type="button" class="mode-seg-btn active" data-mode="0" aria-pressed="true" disabled>Colour</button>
+              <button type="button" class="mode-seg-btn" data-mode="1" aria-pressed="false" disabled>Soft</button>
+              <button type="button" class="mode-seg-btn" data-mode="2" aria-pressed="false" disabled>B&amp;W</button>
             </div>
 
             <div class="toolbar-group toolbar-actions">
@@ -147,27 +146,27 @@
                   <path d="M13.5 7.5H7a3.5 3.5 0 0 0 0 7h2.5M13.5 7.5L10.5 4.5M13.5 7.5L10.5 10.5"/>
                 </svg>
               </button>
-              <button type="button" class="tbtn" id="btnBeforeAfter" title="Compare raw negative vs converted positive (Shortcut: \)" disabled>
+              <button type="button" class="tbtn" id="btnBeforeAfter" aria-pressed="false" title="Compare raw negative vs converted positive (Shortcut: \)" disabled>
                 <span>Before / After</span>
                 <kbd>\</kbd>
               </button>
-              <button type="button" class="tbtn tbtn-icon" id="btnFlipH" title="Flip Horizontal" aria-label="Flip Horizontal" disabled>
+              <button type="button" class="tbtn tbtn-icon" id="btnFlipH" aria-pressed="false" title="Flip Horizontal" aria-label="Flip Horizontal" disabled>
                 <svg class="ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M9 2.5v13M5.8 5.2L2.5 13h3.3V5.2zM12.2 5.2L15.5 13h-3.3V5.2z"/>
                 </svg>
               </button>
-              <button type="button" class="tbtn tbtn-icon" id="btnRotate" title="Rotate 90° Clockwise" aria-label="Rotate 90 degrees clockwise" disabled>
+              <button type="button" class="tbtn tbtn-icon" id="btnRotate" aria-pressed="false" title="Rotate 90° Clockwise" aria-label="Rotate 90 degrees clockwise" disabled>
                 <svg class="ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M13.5 5.2A5.5 5.5 0 1 0 14.5 9M13.5 2.5v3h-3"/>
                 </svg>
               </button>
-              <button type="button" class="tbtn" id="btnPickBase" title="Click film rebate or neutral tone to balance colour" disabled>
+              <button type="button" class="tbtn" id="btnPickBase" aria-pressed="false" title="Click film rebate or neutral tone to balance colour" disabled>
                 <svg class="ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M11.6 3.4l3 3-7.4 7.4-3.7.7.7-3.7 7.4-7.4zM9.8 5.2l3 3"/>
                 </svg>
                 <span>Pick Base</span>
               </button>
-              <button type="button" class="tbtn tbtn-subtle" id="btnResetBase" style="display:none;" title="Revert to automatic Rec.2020 film balance">Auto Base</button>
+              <button type="button" class="tbtn tbtn-subtle" id="btnResetBase" hidden title="Revert to automatic Rec.2020 film balance">Auto Base</button>
             </div>
           </div>
 
@@ -206,7 +205,7 @@
           <div class="raw-notice" id="rawNotice" role="status" aria-live="polite">
             <div class="raw-notice-body" id="rawNoticeText"></div>
             <div class="raw-notice-actions">
-              <button type="button" class="tbtn tbtn-sm" id="btnNoticeSample">Try Sample</button>
+              <button type="button" class="tbtn tbtn-sm" id="btnNoticeSample" hidden>Try Sample</button>
               <a class="tbtn tbtn-sm tbtn-amber" href="https://github.com/NomYap/unmask/releases/latest" target="_blank" rel="noopener noreferrer">Get Mac App ↗</a>
               <button type="button" class="notice-close" id="btnDismissNotice" aria-label="Dismiss notice">×</button>
             </div>
@@ -237,7 +236,7 @@
 
               <!-- Adaptive Darkroom Filmstrip (hidden when 0 or 1 frame loaded) -->
               <div class="filmstrip-bar" id="filmstripBar" hidden aria-label="Loaded roll filmstrip">
-                <div class="filmstrip-strip" id="filmstripStrip" role="listbox" aria-multiselectable="true" aria-label="Film frames"></div>
+                <div class="filmstrip-strip" id="filmstripStrip" role="list" aria-label="Film frames"></div>
               </div>
 
               <div class="stage-footer">
@@ -256,9 +255,9 @@
                 <div class="card-head">
                   <h2 class="card-title">Quick Export</h2>
                   <div class="fmt-seg" role="group" aria-label="Export format">
-                    <button type="button" class="fmt-seg-btn active" data-fmt="jpeg">JPEG</button>
-                    <button type="button" class="fmt-seg-btn" data-fmt="tiff">16-bit TIFF</button>
-                    <button type="button" class="fmt-seg-btn" data-fmt="png">PNG</button>
+                    <button type="button" class="fmt-seg-btn active" data-fmt="jpeg" aria-pressed="true">JPEG</button>
+                    <button type="button" class="fmt-seg-btn" data-fmt="tiff" aria-pressed="false">16-bit TIFF</button>
+                    <button type="button" class="fmt-seg-btn" data-fmt="png" aria-pressed="false">PNG</button>
                   </div>
                 </div>
 
@@ -319,16 +318,16 @@
                 <div class="tune-body">
                   <div class="tune-top">
                     <div class="tune-tabs" role="tablist" aria-label="Adjustment category">
-                      <button type="button" class="tune-tab is-active" role="tab" aria-selected="true" data-tab="tone">Tone</button>
-                      <button type="button" class="tune-tab" role="tab" aria-selected="false" data-tab="colour">Colour</button>
+                      <button type="button" class="tune-tab is-active" id="tabBtnTone" role="tab" aria-selected="true" aria-controls="tabTone" tabindex="0" data-tab="tone">Tone</button>
+                      <button type="button" class="tune-tab" id="tabBtnColour" role="tab" aria-selected="false" aria-controls="tabColour" tabindex="-1" data-tab="colour">Colour</button>
                     </div>
                     <button type="button" class="reset-link" id="btnReset" disabled>Reset All</button>
                   </div>
 
-                  <div class="tune-panel" id="tabTone" role="tabpanel">
+                  <div class="tune-panel" id="tabTone" role="tabpanel" aria-labelledby="tabBtnTone">
                     <div class="slider-row">
                       <div class="slider-meta" title="Double-click to reset">
-                        <label for="slDensity">Density (ref_exp)</label>
+                        <label for="slDensity">Density</label>
                         <span class="slider-val" id="slDensityVal">1.00</span>
                       </div>
                       <input type="range" id="slDensity" min="0.50" max="1.80" step="0.01" value="1.00" disabled />
@@ -377,7 +376,7 @@
                     </div>
                   </div>
 
-                  <div class="tune-panel" id="tabColour" role="tabpanel" hidden>
+                  <div class="tune-panel" id="tabColour" role="tabpanel" aria-labelledby="tabBtnColour" hidden>
                     <div class="slider-row">
                       <div class="slider-meta" title="Double-click to reset">
                         <label for="slWarmth">Warmth (Temp)</label>
@@ -479,7 +478,7 @@
             <ul class="check-list">
               <li><strong>14-bit Camera RAW</strong> (<code>.NEF</code>, <code>.CR3</code>, <code>.ARW</code>, <code>.DNG</code>…) via lazy-loaded WASM</li>
               <li><strong>Multi-frame roll filmstrip</strong>, Roll Analysis, Undo/Redo, Copy/Paste &amp; Sync</li>
-              <li><strong>48bpp 16-bit RGB TIFF</strong> (+ sRGB ICC) &amp; JPEG with EXIF Film Metadata</li>
+              <li><strong>48bpp 16-bit RGB TIFF</strong> (+ sRGB ICC), lossless PNG &amp; JPEG with EXIF Film Metadata</li>
               <li>Direct <strong>Save to Folder</strong> (Chrome/Edge) or instant batch <code>.zip</code> export</li>
             </ul>
           </article>
@@ -568,6 +567,7 @@
             <span aria-hidden="true">↗</span>
           </a>
           <a class="btn-ghost" href="https://github.com/NomYap/unmask/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GPLv3 License</a>
+          <a class="btn-ghost" href="./wasm/THIRD_PARTY_LICENSES.txt" target="_blank" rel="noopener noreferrer">Open-Source Notices</a>
           <a class="btn-ghost btn-coffee" href="https://buymeacoffee.com/paymon" target="_blank" rel="noopener noreferrer">
             <span>Buy Me a Coffee</span>
             <span aria-hidden="true">↗</span>
@@ -585,9 +585,9 @@
   <div class="sr-only" role="status" aria-live="polite" id="liveAnnounce"></div>
 
   <!-- Unmask client-side WebGL2 + lazy RAW WASM engine (deferred, zero uploads) -->
-  <script src="./converter.js" defer></script>
-  <script src="./encoders.js" defer></script>
-  <script src="./raw-decoder.js" defer></script>
-  <script src="./app.js" defer></script>
+  <script src="./converter.js?v=0.2.1" defer></script>
+  <script src="./encoders.js?v=0.2.1" defer></script>
+  <script src="./raw-decoder.js?v=0.2.1" defer></script>
+  <script src="./app.js?v=0.2.1" defer></script>
 </body>
 </html>

@@ -532,7 +532,22 @@
     gl_Position = vec4(POS[gl_VertexID], 0.0, 1.0);
   }`;
 
-  const FRAG_SRC = `#version 300 es
+  function buildFragSrc(is16BitFBO) {
+    const outDecl = is16BitFBO ? "out uvec4 fragColor;" : "out vec4 fragColor;";
+    // Canvas display flips Y so row 0 of source appears at top of canvas;
+    // 16-bit FBO readPixels reads from gl_FragCoord.y=0 upward, so gidY = int(gl_FragCoord.y)
+    // matches renderPixelsCPUCore top-to-bottom pixel-for-pixel without a post-readback flip.
+    const gidYExpr = is16BitFBO
+      ? "int gidY = int(gl_FragCoord.y);"
+      : "int gidY = (uOutSize.y - 1) - int(gl_FragCoord.y);";
+    const emitRaw = is16BitFBO
+      ? "fragColor = uvec4(uvec3(floor(clamp(rawPixel, 0.0, 1.0) * 65535.0 + 0.5)), 65535u);"
+      : "fragColor = vec4(clamp(rawPixel, 0.0, 1.0), 1.0);";
+    const emitFinal = is16BitFBO
+      ? "fragColor = uvec4(uvec3(floor(clamp(rgb, 0.0, 1.0) * 65535.0 + 0.5)), 65535u);"
+      : "fragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);";
+
+    return `#version 300 es
   precision highp float;
   precision highp int;
 
@@ -548,7 +563,7 @@
   uniform float uSharpness;
   uniform ivec4 uModes;
 
-  out vec4 fragColor;
+  ${outDecl}
 
   vec3 srgbToLin(vec3 x) {
     vec3 c = clamp(x, 0.0, 1.0);
@@ -642,9 +657,8 @@
   }
 
   void main() {
-    // Convert GL bottom-left gl_FragCoord to top-left pixel grid (gid) matching Metal/Canvas
     int gidX = int(gl_FragCoord.x);
-    int gidY = (uOutSize.y - 1) - int(gl_FragCoord.y);
+    ${gidYExpr}
 
     // Flip display-horizontally FIRST, then rotate (matches MetalFilmProcessor.swift)
     int gx = (uModes.z == 1) ? ((uOutSize.x - 1) - gidX) : gidX;
@@ -671,7 +685,7 @@
     vec3 rawPixel = texelFetch(uTex, ivec2(sx, sy), 0).rgb;
 
     if (uModes.y == 0) {
-      fragColor = vec4(clamp(rawPixel, 0.0, 1.0), 1.0);
+      ${emitRaw}
       return;
     }
 
@@ -792,8 +806,12 @@
       rgb = vec3(dot(rgb, srgbLuma));
     }
 
-    fragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+    ${emitFinal}
   }`;
+  }
+
+  const FRAG_SRC = buildFragSrc(false);
+  const FRAG16_SRC = buildFragSrc(true);
 
   // ---------- CPU Fallback Renderer (Exact parity with WebGL2 & MetalFilmProcessor) ----------
 
@@ -1062,10 +1080,13 @@
     return { data: res.data, width: res.width, height: res.height };
   }
 
-  // Full-precision floating-point pipeline directly to 16-bit Uint16Array (zero 8-bit quantization)
+  // Full-precision floating-point pipeline directly to 16-bit Uint16Array (zero 8-bit quantization).
+  // Uses WebGL2 RGBA16UI integer FBO on the shared offscreen context when available (<30ms at 24MP),
+  // automatically falling back to renderPixelsCPUCore if WebGL2 is unavailable, oversized, or fails.
   function renderToRGBA16(srcFloats, srcW, srcH, recipe, stats, options = {}) {
     const scale = options && options.scale !== undefined ? Math.min(Math.max(options.scale, 0.25), 1.0) : 1.0;
     const channels = options && options.channels === 4 ? 4 : 3;
+    const forceCPU = Boolean(options && options.forceCPU);
     const maxDim = Math.max(16, Math.round(Math.max(srcW, srcH) * scale));
     const scaled = scale >= 0.995
       ? { pixels: srcFloats, width: srcW, height: srcH }
@@ -1074,13 +1095,101 @@
     const turns = u.modes[3];
     const outW = (turns % 2 === 1) ? scaled.height : scaled.width;
     const outH = (turns % 2 === 1) ? scaled.width : scaled.height;
+
+    if (!forceCPU) {
+      const shared = getSharedExportRenderer();
+      if (shared) {
+        const gpuRes = shared.renderToRGBA16GPU(scaled.pixels, scaled.width, scaled.height, u, outW, outH, channels);
+        if (gpuRes) {
+          if (scaled.pixels !== srcFloats) scaled.pixels = null;
+          return gpuRes;
+        }
+      }
+    }
+
     const out = new Uint16Array(outW * outH * channels);
-    return renderPixelsCPUCore(scaled.pixels, scaled.width, scaled.height, u, out, 65535, channels);
+    const cpuRes = renderPixelsCPUCore(scaled.pixels, scaled.width, scaled.height, u, out, 65535, channels);
+    if (scaled.pixels !== srcFloats) scaled.pixels = null;
+    cpuRes.backend = "CPU";
+    return cpuRes;
   }
 
-  // ---------- WebGL2 Engine Wrapper (with transparent Canvas2D fallback) ----------
+  // ---------- WebGL2 Engine Wrapper (with transparent Canvas2D fallback & context-loss recovery) ----------
+
+  const ZERO_PIXEL_U8 = new Uint8Array(4);
+  const ZERO_PIXEL_U16 = new Uint16Array(4);
 
   let _probedMaxWebGL2Tex = null;
+  let _sharedExportRenderer = null;
+
+  function compileProgram(gl, vertSrc, fragSrc, label) {
+    const vs = gl.createShader(gl.VERTEX_SHADER);
+    gl.shaderSource(vs, vertSrc);
+    gl.compileShader(vs);
+    if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+      console.warn(`Unmask ${label} VS error:`, gl.getShaderInfoLog(vs));
+      gl.deleteShader(vs);
+      return null;
+    }
+
+    const fs = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(fs, fragSrc);
+    gl.compileShader(fs);
+    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+      console.warn(`Unmask ${label} FS error:`, gl.getShaderInfoLog(fs));
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      return null;
+    }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      console.warn(`Unmask ${label} link error:`, gl.getProgramInfoLog(prog));
+      gl.deleteProgram(prog);
+      return null;
+    }
+    return prog;
+  }
+
+  function queryUniformLocations(gl, prog) {
+    return {
+      uTex: gl.getUniformLocation(prog, "uTex"),
+      uSrcSize: gl.getUniformLocation(prog, "uSrcSize"),
+      uOutSize: gl.getUniformLocation(prog, "uOutSize"),
+      uBaseRGB: gl.getUniformLocation(prog, "uBaseRGB"),
+      uMedianRGB: gl.getUniformLocation(prog, "uMedianRGB"),
+      uSpanRGB: gl.getUniformLocation(prog, "uSpanRGB"),
+      uExps: gl.getUniformLocation(prog, "uExps"),
+      uTonal: gl.getUniformLocation(prog, "uTonal"),
+      uColor: gl.getUniformLocation(prog, "uColor"),
+      uSharpness: gl.getUniformLocation(prog, "uSharpness"),
+      uModes: gl.getUniformLocation(prog, "uModes"),
+    };
+  }
+
+  function bindUniforms(gl, locs, srcW, srcH, outW, outH, u) {
+    gl.uniform1i(locs.uTex, 0);
+    gl.uniform2i(locs.uSrcSize, srcW, srcH);
+    gl.uniform2i(locs.uOutSize, outW, outH);
+    gl.uniform4fv(locs.uBaseRGB, u.baseRGB);
+    gl.uniform4fv(locs.uMedianRGB, u.medianRGB);
+    gl.uniform4fv(locs.uSpanRGB, u.spanRGB);
+    gl.uniform4fv(locs.uExps, u.exps);
+    gl.uniform4fv(locs.uTonal, u.tonal);
+    gl.uniform4fv(locs.uColor, u.color);
+    gl.uniform1f(locs.uSharpness, u.sharpness);
+    gl.uniform4iv(locs.uModes, u.modes);
+  }
+
+  function drainGLErrors(gl) {
+    let guard = 0;
+    while (gl.getError() !== gl.NO_ERROR && guard++ < 16) {}
+  }
 
   function probeWebGL2MaxTextureSize() {
     if (_probedMaxWebGL2Tex !== null) return _probedMaxWebGL2Tex;
@@ -1096,27 +1205,9 @@
         _probedMaxWebGL2Tex = 0;
         return 0;
       }
-      const vs = gl.createShader(gl.VERTEX_SHADER);
-      gl.shaderSource(vs, VERT_SRC);
-      gl.compileShader(vs);
-      const vsOk = !!gl.getShaderParameter(vs, gl.COMPILE_STATUS);
-
-      const fs = gl.createShader(gl.FRAGMENT_SHADER);
-      gl.shaderSource(fs, FRAG_SRC);
-      gl.compileShader(fs);
-      const fsOk = !!gl.getShaderParameter(fs, gl.COMPILE_STATUS);
-
-      let linkOk = false;
-      if (vsOk && fsOk) {
-        const prog = gl.createProgram();
-        gl.attachShader(prog, vs);
-        gl.attachShader(prog, fs);
-        gl.linkProgram(prog);
-        linkOk = !!gl.getProgramParameter(prog, gl.LINK_STATUS);
-        gl.deleteProgram(prog);
-      }
-      gl.deleteShader(vs);
-      gl.deleteShader(fs);
+      const prog = compileProgram(gl, VERT_SRC, FRAG_SRC, "probe");
+      const linkOk = Boolean(prog);
+      if (prog) gl.deleteProgram(prog);
 
       const maxTex = linkOk ? (gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096) : 0;
       const lose = gl.getExtension && gl.getExtension("WEBGL_lose_context");
@@ -1129,20 +1220,80 @@
     }
   }
 
+  function getSharedExportRenderer() {
+    if (typeof document === "undefined" || typeof document.createElement !== "function") {
+      return null;
+    }
+    if (_sharedExportRenderer) {
+      if (_sharedExportRenderer.gl && !_sharedExportRenderer.contextLost && !_sharedExportRenderer.gl.isContextLost()) {
+        return _sharedExportRenderer;
+      }
+      _sharedExportRenderer = null;
+    }
+    if (probeWebGL2MaxTextureSize() <= 0) return null;
+    try {
+      const c = document.createElement("canvas");
+      c.width = 1;
+      c.height = 1;
+      const r = new UnmaskRenderer(c);
+      if (!r.gl || r.gl.isContextLost()) return null;
+      _sharedExportRenderer = r;
+      return r;
+    } catch (_) {
+      return null;
+    }
+  }
+
   class UnmaskRenderer {
     constructor(canvas, options = {}) {
       this.canvas = canvas;
       this.gl = null;
       this.program = null;
+      this.vao = null;
       this.tex = null;
       this.uniforms = null;
+      this.program16 = null;
+      this.uniforms16 = null;
+      this.fbo16 = null;
+      this.fboTex16 = null;
+      this._gpu16Failed = false;
+      this.contextLost = false;
+      this._contextListenersAttached = false;
       this.srcWidth = 0;
       this.srcHeight = 0;
       this.gpuWidth = 0;
       this.gpuHeight = 0;
       this.maxTexSize = 0;
       this.srcFloats = null;
+      this.lastParams = null;
       this.backend = "Canvas2D";
+
+      this._onContextLost = (e) => {
+        if (e && typeof e.preventDefault === "function") e.preventDefault();
+        this.contextLost = true;
+        this.program = null;
+        this.vao = null;
+        this.tex = null;
+        this.uniforms = null;
+        this.program16 = null;
+        this.uniforms16 = null;
+        this.fbo16 = null;
+        this.fboTex16 = null;
+        this.gpuWidth = 0;
+        this.gpuHeight = 0;
+      };
+
+      this._onContextRestored = () => {
+        this.contextLost = false;
+        this._initWebGL2();
+        if (this.gl && !this.gl.isContextLost() && this.srcFloats && this.srcWidth > 0 && this.srcHeight > 0) {
+          this.uploadSource(this.srcFloats, this.srcWidth, this.srcHeight);
+          if (this.lastParams) {
+            this.render(this.lastParams.recipe, this.lastParams.stats);
+          }
+        }
+      };
+
       if (!options.forceCPU) {
         // For real DOM canvases, probe shader compilation on a throwaway 1x1 canvas first
         // so this.canvas is never locked to a failing WebGL2 context.
@@ -1153,6 +1304,11 @@
       }
     }
 
+    get srcW() { return this.srcWidth; }
+    set srcW(v) { this.srcWidth = v; }
+    get srcH() { return this.srcHeight; }
+    set srcH(v) { this.srcHeight = v; }
+
     _initWebGL2() {
       try {
         const gl = this.canvas.getContext("webgl2", {
@@ -1162,58 +1318,94 @@
           stencil: false,
           preserveDrawingBuffer: true,
         });
-        if (!gl) return;
+        if (!gl || gl.isContextLost()) return;
 
-        const vs = gl.createShader(gl.VERTEX_SHADER);
-        gl.shaderSource(vs, VERT_SRC);
-        gl.compileShader(vs);
-        if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
-          console.warn("Unmask VS error:", gl.getShaderInfoLog(vs));
-          return;
-        }
-
-        const fs = gl.createShader(gl.FRAGMENT_SHADER);
-        gl.shaderSource(fs, FRAG_SRC);
-        gl.compileShader(fs);
-        if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
-          console.warn("Unmask FS error:", gl.getShaderInfoLog(fs));
-          return;
-        }
-
-        const prog = gl.createProgram();
-        gl.attachShader(prog, vs);
-        gl.attachShader(prog, fs);
-        gl.linkProgram(prog);
-        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-          console.warn("Unmask link error:", gl.getProgramInfoLog(prog));
-          return;
-        }
-
-        gl.deleteShader(vs);
-        gl.deleteShader(fs);
+        const prog = compileProgram(gl, VERT_SRC, FRAG_SRC, "8bit");
+        if (!prog) return;
 
         this.gl = gl;
         this.program = prog;
+        this.vao = gl.createVertexArray ? gl.createVertexArray() : null;
         this.tex = gl.createTexture();
+        this.program16 = null;
+        this.uniforms16 = null;
+        this.fbo16 = null;
+        this.fboTex16 = null;
+        this._gpu16Failed = false;
         this.maxTexSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
-        this.uniforms = {
-          uTex: gl.getUniformLocation(prog, "uTex"),
-          uSrcSize: gl.getUniformLocation(prog, "uSrcSize"),
-          uOutSize: gl.getUniformLocation(prog, "uOutSize"),
-          uBaseRGB: gl.getUniformLocation(prog, "uBaseRGB"),
-          uMedianRGB: gl.getUniformLocation(prog, "uMedianRGB"),
-          uSpanRGB: gl.getUniformLocation(prog, "uSpanRGB"),
-          uExps: gl.getUniformLocation(prog, "uExps"),
-          uTonal: gl.getUniformLocation(prog, "uTonal"),
-          uColor: gl.getUniformLocation(prog, "uColor"),
-          uSharpness: gl.getUniformLocation(prog, "uSharpness"),
-          uModes: gl.getUniformLocation(prog, "uModes"),
-        };
+        this.uniforms = queryUniformLocations(gl, prog);
         this.backend = "WebGL2 GPU";
+
+        if (!this._contextListenersAttached && this.canvas && typeof this.canvas.addEventListener === "function") {
+          this.canvas.addEventListener("webglcontextlost", this._onContextLost, false);
+          this.canvas.addEventListener("webglcontextrestored", this._onContextRestored, false);
+          this._contextListenersAttached = true;
+        }
       } catch (err) {
         console.warn("WebGL2 unavailable, falling back to Canvas2D:", err);
         this.gl = null;
         this.backend = "Canvas2D";
+      }
+    }
+
+    _ensure16BitResources() {
+      if (!this.gl || this.contextLost || this.gl.isContextLost() || this._gpu16Failed) return false;
+      if (this.program16 && this.fbo16 && this.fboTex16) return true;
+      const gl = this.gl;
+      const prog16 = compileProgram(gl, VERT_SRC, FRAG16_SRC, "16bit");
+      if (!prog16) {
+        this._gpu16Failed = true;
+        return false;
+      }
+      const fbo = gl.createFramebuffer();
+      const fboTex = gl.createTexture();
+      if (!fbo || !fboTex) {
+        gl.deleteProgram(prog16);
+        if (fbo) gl.deleteFramebuffer(fbo);
+        if (fboTex) gl.deleteTexture(fboTex);
+        this._gpu16Failed = true;
+        return false;
+      }
+      this.program16 = prog16;
+      this.uniforms16 = queryUniformLocations(gl, prog16);
+      this.fbo16 = fbo;
+      this.fboTex16 = fboTex;
+      return true;
+    }
+
+    shrinkSourceTexture() {
+      this.srcFloats = null;
+      this.srcWidth = 0;
+      this.srcHeight = 0;
+      this.gpuWidth = 0;
+      this.gpuHeight = 0;
+      this.lastParams = null;
+      if (this.gl && !this.contextLost && !this.gl.isContextLost()) {
+        const gl = this.gl;
+        if (this.tex) {
+          gl.bindTexture(gl.TEXTURE_2D, this.tex);
+          gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, ZERO_PIXEL_U8);
+        }
+        if (this.fboTex16) {
+          gl.bindTexture(gl.TEXTURE_2D, this.fboTex16);
+          gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16UI, 1, 1, 0, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, ZERO_PIXEL_U16);
+        }
+      }
+    }
+
+    clearSource() {
+      this.shrinkSourceTexture();
+      if (this.gl && !this.contextLost && !this.gl.isContextLost()) {
+        const gl = this.gl;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, this.canvas.width || 1, this.canvas.height || 1);
+        gl.clearColor(0, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      } else if (!this.gl && this.canvas && typeof this.canvas.getContext === "function") {
+        const ctx = this.canvas.getContext("2d");
+        if (ctx) ctx.clearRect(0, 0, this.canvas.width || 1, this.canvas.height || 1);
       }
     }
 
@@ -1222,7 +1414,7 @@
       this.srcWidth = width;
       this.srcHeight = height;
 
-      if (this.gl && this.tex) {
+      if (this.gl && this.tex && !this.contextLost && !this.gl.isContextLost()) {
         const gl = this.gl;
         const maxTex = this.maxTexSize || gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
         let uploadPixels = pixelsFloat32;
@@ -1239,6 +1431,7 @@
         this.gpuWidth = uploadW;
         this.gpuHeight = uploadH;
 
+        drainGLErrors(gl);
         gl.bindTexture(gl.TEXTURE_2D, this.tex);
         gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -1257,6 +1450,13 @@
 
     render(recipe, stats) {
       if (!this.srcFloats || this.srcWidth < 1 || this.srcHeight < 1) return { width: 0, height: 0 };
+      this.lastParams = {
+        recipe: Object.assign({}, recipe),
+        stats: Object.assign({}, stats),
+      };
+      if (this.contextLost || (this.gl && this.gl.isContextLost())) {
+        return { width: 0, height: 0 };
+      }
       const u = buildUniforms(recipe, stats);
       const turns = u.modes[3];
 
@@ -1267,21 +1467,13 @@
         if (this.canvas.height !== outH) this.canvas.height = outH;
 
         const gl = this.gl;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, outW, outH);
         gl.useProgram(this.program);
+        if (this.vao) gl.bindVertexArray(this.vao);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this.tex);
-        gl.uniform1i(this.uniforms.uTex, 0);
-        gl.uniform2i(this.uniforms.uSrcSize, this.gpuWidth, this.gpuHeight);
-        gl.uniform2i(this.uniforms.uOutSize, outW, outH);
-        gl.uniform4fv(this.uniforms.uBaseRGB, u.baseRGB);
-        gl.uniform4fv(this.uniforms.uMedianRGB, u.medianRGB);
-        gl.uniform4fv(this.uniforms.uSpanRGB, u.spanRGB);
-        gl.uniform4fv(this.uniforms.uExps, u.exps);
-        gl.uniform4fv(this.uniforms.uTonal, u.tonal);
-        gl.uniform4fv(this.uniforms.uColor, u.color);
-        gl.uniform1f(this.uniforms.uSharpness, u.sharpness);
-        gl.uniform4iv(this.uniforms.uModes, u.modes);
+        bindUniforms(gl, this.uniforms, this.gpuWidth, this.gpuHeight, outW, outH, u);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         return { width: outW, height: outH };
       }
@@ -1300,8 +1492,135 @@
       return { width: outW, height: outH };
     }
 
+    renderToRGBA16GPU(srcFloats, srcW, srcH, u, outW, outH, channels) {
+      if (!this.gl || this.contextLost || this.gl.isContextLost() || this._gpu16Failed) return null;
+      const gl = this.gl;
+      const maxTex = this.maxTexSize || gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+      const maxVP = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+      const maxVPW = maxVP ? maxVP[0] : maxTex;
+      const maxVPH = maxVP ? maxVP[1] : maxTex;
+      if (srcW < 1 || srcH < 1 || outW < 1 || outH < 1) return null;
+      if (srcW > maxTex || srcH > maxTex || outW > maxTex || outH > maxTex || outW > maxVPW || outH > maxVPH) {
+        return null;
+      }
+      if (!this._ensure16BitResources()) return null;
+
+      try {
+        drainGLErrors(gl);
+
+        // Upload 32-bit float source strictly as RGBA32F (never degrade 16-bit export to RGBA8)
+        gl.bindTexture(gl.TEXTURE_2D, this.tex);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, srcW, srcH, 0, gl.RGBA, gl.FLOAT, srcFloats);
+        if (gl.getError() !== gl.NO_ERROR) return null;
+
+        // Allocate core WebGL2 RGBA16UI integer FBO attachment (zero extensions required)
+        gl.bindTexture(gl.TEXTURE_2D, this.fboTex16);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16UI, outW, outH, 0, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, null);
+        if (gl.getError() !== gl.NO_ERROR) return null;
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo16);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.fboTex16, 0);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return null;
+
+        gl.viewport(0, 0, outW, outH);
+        gl.useProgram(this.program16);
+        if (this.vao) gl.bindVertexArray(this.vao);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.tex);
+        bindUniforms(gl, this.uniforms16, srcW, srcH, outW, outH, u);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (gl.getError() !== gl.NO_ERROR) return null;
+
+        gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+        const out = new Uint16Array(outW * outH * channels);
+
+        // Per WebGL2 / OpenGL ES 3.0 spec: (RGBA_INTEGER, UNSIGNED_INT) is always valid for RGBA16UI;
+        // (RGBA_INTEGER, UNSIGNED_SHORT) is valid when reported as the implementation read format/type.
+        const implFmt = gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT);
+        const implType = gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_TYPE);
+        let readOk = false;
+
+        if (implFmt === gl.RGBA_INTEGER && implType === gl.UNSIGNED_SHORT) {
+          drainGLErrors(gl);
+          if (channels === 4) {
+            gl.readPixels(0, 0, outW, outH, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, out);
+            readOk = gl.getError() === gl.NO_ERROR;
+          } else {
+            const stripH = Math.min(outH, Math.max(1, Math.floor((8 * 1024 * 1024) / (outW * 4))));
+            const strip = new Uint16Array(outW * stripH * 4);
+            readOk = true;
+            for (let y = 0; y < outH; y += stripH) {
+              const h = Math.min(stripH, outH - y);
+              gl.readPixels(0, y, outW, h, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, strip);
+              if (gl.getError() !== gl.NO_ERROR) { readOk = false; break; }
+              const pxCount = outW * h;
+              let di = y * outW * 3;
+              for (let p = 0; p < pxCount; p++) {
+                const si = p * 4;
+                out[di] = strip[si];
+                out[di + 1] = strip[si + 1];
+                out[di + 2] = strip[si + 2];
+                di += 3;
+              }
+            }
+          }
+        }
+
+        if (!readOk) {
+          drainGLErrors(gl);
+          const stripH = Math.min(outH, Math.max(1, Math.floor((8 * 1024 * 1024) / (outW * 4))));
+          const strip = new Uint32Array(outW * stripH * 4);
+          for (let y = 0; y < outH; y += stripH) {
+            const h = Math.min(stripH, outH - y);
+            gl.readPixels(0, y, outW, h, gl.RGBA_INTEGER, gl.UNSIGNED_INT, strip);
+            if (gl.getError() !== gl.NO_ERROR) return null;
+            const pxCount = outW * h;
+            if (channels === 3) {
+              let di = y * outW * 3;
+              for (let p = 0; p < pxCount; p++) {
+                const si = p * 4;
+                out[di] = strip[si];
+                out[di + 1] = strip[si + 1];
+                out[di + 2] = strip[si + 2];
+                di += 3;
+              }
+            } else {
+              let di = y * outW * 4;
+              const n = pxCount * 4;
+              for (let p = 0; p < n; p++) out[di + p] = strip[p];
+            }
+          }
+        }
+
+        return { data: out, width: outW, height: outH, channels, backend: "WebGL2 GPU" };
+      } catch (_) {
+        return null;
+      } finally {
+        try {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          this.shrinkSourceTexture();
+        } catch (_) {}
+      }
+    }
+
     computeHistogram() {
       const hw = 160, hh = 120;
+      const rBins = new Float32Array(64);
+      const gBins = new Float32Array(64);
+      const bBins = new Float32Array(64);
+      const lBins = new Float32Array(64);
+      if (this.contextLost || (this.gl && this.gl.isContextLost()) || !this.canvas || this.canvas.width < 1 || this.canvas.height < 1) {
+        return { rBins, gBins, bBins, lBins };
+      }
       if (!this._histCanvas) {
         this._histCanvas = document.createElement("canvas");
         this._histCanvas.width = hw;
@@ -1310,10 +1629,6 @@
       }
       this._histCtx.drawImage(this.canvas, 0, 0, hw, hh);
       const data = this._histCtx.getImageData(0, 0, hw, hh).data;
-      const rBins = new Float32Array(64);
-      const gBins = new Float32Array(64);
-      const bBins = new Float32Array(64);
-      const lBins = new Float32Array(64);
 
       const x0 = Math.floor(hw * 0.06), x1 = Math.floor(hw * 0.94);
       const y0 = Math.floor(hh * 0.06), y1 = Math.floor(hh * 0.94);
@@ -1341,7 +1656,7 @@
     }
   }
 
-  // ---------- Pure-JS 8-bit / 16-bit Baseline TIFF Decoder (Uncompressed & PackBits) ----------
+  // ---------- Pure-JS 8-bit / 16-bit / 32-bit TIFF Decoder (Uncompressed, PackBits, LZW, Deflate, Predictor, Strips & Tiles) ----------
 
   function decodePackBits(src, offset, byteCount, expectedBytes) {
     const out = new Uint8Array(expectedBytes);
@@ -1361,6 +1676,211 @@
       }
     }
     return out;
+  }
+
+  // TIFF 6.0 §13 LZW (MSB-first bit order, 9..12-bit early-change table growth)
+  function decodeTIFFLZW(src, offset, byteCount, expectedBytes) {
+    const out = new Uint8Array(expectedBytes);
+    const end = Math.min(src.length, offset + byteCount);
+    let sp = offset;
+    let bitBuf = 0;
+    let bitCount = 0;
+
+    function readCode(bits) {
+      while (bitCount < bits) {
+        if (sp >= end) return -1;
+        bitBuf = (bitBuf << 8) | src[sp++];
+        bitCount += 8;
+      }
+      bitCount -= bits;
+      const code = (bitBuf >>> bitCount) & ((1 << bits) - 1);
+      bitBuf &= (1 << bitCount) - 1;
+      return code;
+    }
+
+    const prefix = new Int32Array(4096);
+    const suffix = new Uint8Array(4096);
+    const firstByte = new Uint8Array(4096);
+    const stack = new Uint8Array(4096);
+    for (let i = 0; i < 256; i++) {
+      prefix[i] = -1;
+      suffix[i] = i;
+      firstByte[i] = i;
+    }
+
+    let nextCode = 258;
+    let codeSize = 9;
+    let prevCode = -1;
+    let dp = 0;
+
+    while (dp < expectedBytes) {
+      const code = readCode(codeSize);
+      if (code < 0 || code === 257) break; // EOF or EOI
+      if (code === 256) { // CLEAR
+        nextCode = 258;
+        codeSize = 9;
+        prevCode = -1;
+        continue;
+      }
+
+      if (prevCode === -1) {
+        if (code >= 256) break;
+        out[dp++] = code;
+        prevCode = code;
+        continue;
+      }
+
+      let cur = code;
+      let spStack = 0;
+      let first;
+      if (code < nextCode) {
+        first = firstByte[code];
+        while (cur >= 0 && spStack < 4096) {
+          stack[spStack++] = suffix[cur];
+          cur = prefix[cur];
+        }
+      } else if (code === nextCode) {
+        first = firstByte[prevCode];
+        stack[spStack++] = first;
+        cur = prevCode;
+        while (cur >= 0 && spStack < 4096) {
+          stack[spStack++] = suffix[cur];
+          cur = prefix[cur];
+        }
+      } else {
+        break; // Corrupt LZW stream
+      }
+
+      while (spStack > 0 && dp < expectedBytes) {
+        out[dp++] = stack[--spStack];
+      }
+
+      if (nextCode < 4096) {
+        prefix[nextCode] = prevCode;
+        suffix[nextCode] = first;
+        firstByte[nextCode] = firstByte[prevCode];
+        nextCode++;
+        // TIFF early-change: widen bit width at 511, 1023, 2047
+        if (codeSize < 12 && nextCode === ((1 << codeSize) - 1)) {
+          codeSize++;
+        }
+      }
+      prevCode = code;
+    }
+
+    return out;
+  }
+
+  async function inflateStream(slice, format) {
+    if (typeof DecompressionStream === "undefined") {
+      throw new Error("DecompressionStream unavailable");
+    }
+    const ds = new DecompressionStream(format);
+    const writer = ds.writable.getWriter();
+    const writeDone = writer.write(slice).then(() => writer.close()).catch(() => {});
+    const reader = ds.readable.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength) {
+          chunks.push(value);
+          total += value.byteLength;
+        }
+      }
+      await writeDone;
+    } finally {
+      try { reader.releaseLock(); } catch (_) {}
+    }
+    const out = new Uint8Array(total);
+    let pos = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      out.set(chunks[i], pos);
+      pos += chunks[i].byteLength;
+    }
+    return out;
+  }
+
+  async function decodeTIFFDeflate(src, offset, byteCount, expectedBytes) {
+    const slice = src.subarray(offset, Math.min(src.length, offset + byteCount));
+    let inflated;
+    try {
+      inflated = await inflateStream(slice, "deflate");
+    } catch (_) {
+      inflated = await inflateStream(slice, "deflate-raw");
+    }
+    if (inflated.byteLength >= expectedBytes) {
+      return inflated.subarray(0, expectedBytes);
+    }
+    const padded = new Uint8Array(expectedBytes);
+    padded.set(inflated, 0);
+    return padded;
+  }
+
+  function undoTIFFPredictor(buf, rowWidth, numRows, spp, bps, predictor, little, sampleFormat) {
+    if (predictor === 1) return buf;
+    const bytesPerSample = bps / 8;
+    const rowBytes = rowWidth * spp * bytesPerSample;
+
+    if (predictor === 2) {
+      if (bps === 8) {
+        for (let ry = 0; ry < numRows; ry++) {
+          const rowStart = ry * rowBytes;
+          const rowEnd = Math.min(rowStart + rowBytes, buf.byteLength);
+          for (let i = rowStart + spp; i < rowEnd; i++) {
+            buf[i] = (buf[i] + buf[i - spp]) & 0xff;
+          }
+        }
+        return buf;
+      }
+      if (bps === 16) {
+        const sdv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+        const samplesPerRow = rowWidth * spp;
+        for (let ry = 0; ry < numRows; ry++) {
+          const rowStart = ry * rowBytes;
+          for (let s = spp; s < samplesPerRow; s++) {
+            const p = rowStart + s * 2;
+            if (p + 2 > buf.byteLength) break;
+            const prev = sdv.getUint16(p - spp * 2, little);
+            const diff = sdv.getUint16(p, little);
+            sdv.setUint16(p, (prev + diff) & 0xffff, little);
+          }
+        }
+        return buf;
+      }
+    }
+
+    if (predictor === 3 && bps === 32 && sampleFormat === 3) {
+      // Adobe TIFF Technical Note 3 floating-point horizontal differencing
+      const samplesPerRow = rowWidth * spp;
+      const out = new Uint8Array(buf.byteLength);
+      const tmp = new Uint8Array(rowBytes);
+      for (let ry = 0; ry < numRows; ry++) {
+        const rowStart = ry * rowBytes;
+        if (rowStart + rowBytes > buf.byteLength) break;
+        tmp.set(buf.subarray(rowStart, rowStart + rowBytes), 0);
+        for (let i = spp; i < rowBytes; i++) {
+          tmp[i] = (tmp[i] + tmp[i - spp]) & 0xff;
+        }
+        for (let k = 0; k < samplesPerRow; k++) {
+          const b0 = tmp[k];
+          const b1 = tmp[samplesPerRow + k];
+          const b2 = tmp[samplesPerRow * 2 + k];
+          const b3 = tmp[samplesPerRow * 3 + k];
+          const dst = rowStart + k * 4;
+          if (little) {
+            out[dst] = b3; out[dst + 1] = b2; out[dst + 2] = b1; out[dst + 3] = b0;
+          } else {
+            out[dst] = b0; out[dst + 1] = b1; out[dst + 2] = b2; out[dst + 3] = b3;
+          }
+        }
+      }
+      return out;
+    }
+
+    return null;
   }
 
   function applyEXIFOrientationFloats(src, w, h, orient) {
@@ -1387,7 +1907,7 @@
     return { pixels: dst, width: outW, height: outH };
   }
 
-  function decodeTIFF(arrayBuffer) {
+  async function decodeTIFF(arrayBuffer) {
     const dv = new DataView(arrayBuffer);
     const u8 = new Uint8Array(arrayBuffer);
     if (dv.byteLength < 8) return null;
@@ -1403,7 +1923,7 @@
     const numEntries = dv.getUint16(ifdOff, little);
 
     const tags = {};
-    const neededTags = new Set([256, 257, 258, 259, 262, 273, 274, 277, 278, 279, 284, 339]);
+    const neededTags = new Set([256, 257, 258, 259, 262, 273, 274, 277, 278, 279, 284, 317, 322, 323, 324, 325, 339]);
     const typeSizes = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8 };
 
     function readValues(type, count, valOff) {
@@ -1453,39 +1973,61 @@
     const rowsPerStrip = tags[278] ? tags[278][0] : height;
     const stripByteCounts = tags[279] || [];
     const planar = tags[284] ? tags[284][0] : 1;
+    const predictor = tags[317] ? tags[317][0] : 1;
+    const tileWidth = tags[322] ? tags[322][0] : 0;
+    const tileLength = tags[323] ? tags[323][0] : 0;
+    const tileOffsets = tags[324] || [];
+    const tileByteCounts = tags[325] || [];
     const sampleFormat = tags[339] ? tags[339][0] : 1; // 1 = uint, 3 = IEEE float
 
-    if (width < 1 || height < 1 || stripOffsets.length === 0) return null;
+    const isTiled = tileOffsets.length > 0 && tileWidth > 0 && tileLength > 0;
+    if (width < 1 || height < 1 || (!isTiled && stripOffsets.length === 0)) return null;
     if (planar !== 1) return null;
-    if (compression !== 1 && compression !== 32773) return null;
+    if (compression !== 1 && compression !== 5 && compression !== 8 && compression !== 32946 && compression !== 32773) {
+      return null;
+    }
     if (bps !== 8 && bps !== 16 && !(bps === 32 && sampleFormat === 3)) return null;
+    for (let i = 1; i < bpsArr.length; i++) if (bpsArr[i] !== bps) return null;
     if (photo !== 1 && photo !== 2 && photo !== 0) return null;
+    if (predictor !== 1 && !(predictor === 2 && (bps === 8 || bps === 16)) && !(predictor === 3 && bps === 32 && sampleFormat === 3)) {
+      return null;
+    }
 
-    const pixels = new Float32Array(width * height * 4);
     const bytesPerSample = bps / 8;
-    const rowBytes = width * spp * bytesPerSample;
-    let curY = 0;
 
-    for (let s = 0; s < stripOffsets.length && curY < height; s++) {
-      const stripRows = Math.min(rowsPerStrip, height - curY);
-      const expected = stripRows * rowBytes;
-      const off = stripOffsets[s];
-      const cnt = stripByteCounts[s] || expected;
-      const stripBuf = (compression === 32773)
-        ? decodePackBits(u8, off, cnt, expected)
-        : u8.subarray(off, Math.min(u8.length, off + expected));
-      const sdv = new DataView(stripBuf.buffer, stripBuf.byteOffset, stripBuf.byteLength);
+    async function decompressBlock(off, cnt, expected, blockW, blockH) {
+      if (off < 0 || off >= u8.length) return null;
+      const avail = Math.min(u8.length - off, cnt > 0 ? cnt : (compression === 1 ? expected : u8.length - off));
+      let raw;
+      if (compression === 1) {
+        const sub = u8.subarray(off, Math.min(u8.length, off + expected));
+        raw = predictor !== 1 ? sub.slice() : sub;
+      } else if (compression === 32773) {
+        raw = decodePackBits(u8, off, avail, expected);
+      } else if (compression === 5) {
+        raw = decodeTIFFLZW(u8, off, avail, expected);
+      } else {
+        raw = await decodeTIFFDeflate(u8, off, avail, expected);
+      }
+      if (!raw) return null;
+      return undoTIFFPredictor(raw, blockW, blockH, spp, bps, predictor, little, sampleFormat);
+    }
 
-      for (let ry = 0; ry < stripRows; ry++) {
-        const y = curY + ry;
-        for (let x = 0; x < width; x++) {
-          const base = ry * rowBytes + x * spp * bytesPerSample;
+    function writeBlockToPixels(blockBuf, blockW, dstX0, dstY0, copyW, copyH, pixels) {
+      const blockRowBytes = blockW * spp * bytesPerSample;
+      const sdv = new DataView(blockBuf.buffer, blockBuf.byteOffset, blockBuf.byteLength);
+      for (let ry = 0; ry < copyH; ry++) {
+        const y = dstY0 + ry;
+        const rowOff = ry * blockRowBytes;
+        for (let rx = 0; rx < copyW; rx++) {
+          const base = rowOff + rx * spp * bytesPerSample;
           const readCh = (ch) => {
             const p = base + ch * bytesPerSample;
-            if (p + bytesPerSample > stripBuf.byteLength) return 0;
-            if (bps === 8) return stripBuf[p] / 255.0;
+            if (p + bytesPerSample > blockBuf.byteLength) return 0;
+            if (bps === 8) return blockBuf[p] / 255.0;
             if (bps === 16) return sdv.getUint16(p, little) / 65535.0;
-            return sdv.getFloat32(p, little);
+            const f = sdv.getFloat32(p, little);
+            return Number.isFinite(f) ? f : 0.0;
           };
           let r, g, b;
           if (spp === 1 || photo === 0 || photo === 1) {
@@ -1495,17 +2037,55 @@
           } else {
             r = readCh(0); g = readCh(1); b = readCh(2);
           }
-          const oi = (y * width + x) * 4;
+          const oi = (y * width + (dstX0 + rx)) * 4;
           pixels[oi] = r; pixels[oi + 1] = g; pixels[oi + 2] = b; pixels[oi + 3] = 1.0;
         }
       }
-      curY += stripRows;
     }
 
-    return applyEXIFOrientationFloats(pixels, width, height, orientation);
+    const pixels = new Float32Array(width * height * 4);
+
+    try {
+      if (isTiled) {
+        const tilesAcross = Math.ceil(width / tileWidth);
+        const tilesDown = Math.ceil(height / tileLength);
+        const tileRowBytes = tileWidth * spp * bytesPerSample;
+        const expectedTile = tileLength * tileRowBytes;
+        for (let ty = 0; ty < tilesDown; ty++) {
+          const y0 = ty * tileLength;
+          const validH = Math.min(tileLength, height - y0);
+          for (let tx = 0; tx < tilesAcross; tx++) {
+            const tIdx = ty * tilesAcross + tx;
+            if (tIdx >= tileOffsets.length) break;
+            const x0 = tx * tileWidth;
+            const validW = Math.min(tileWidth, width - x0);
+            const blockBuf = await decompressBlock(tileOffsets[tIdx], tileByteCounts[tIdx] || 0, expectedTile, tileWidth, tileLength);
+            if (!blockBuf) return null;
+            writeBlockToPixels(blockBuf, tileWidth, x0, y0, validW, validH, pixels);
+          }
+        }
+      } else {
+        const rowBytes = width * spp * bytesPerSample;
+        let curY = 0;
+        for (let s = 0; s < stripOffsets.length && curY < height; s++) {
+          const stripRows = Math.min(rowsPerStrip, height - curY);
+          const expected = stripRows * rowBytes;
+          const blockBuf = await decompressBlock(stripOffsets[s], stripByteCounts[s] || 0, expected, width, stripRows);
+          if (!blockBuf) return null;
+          writeBlockToPixels(blockBuf, width, 0, curY, width, stripRows, pixels);
+          curY += stripRows;
+        }
+      }
+    } catch (_) {
+      return null;
+    }
+
+    const oriented = applyEXIFOrientationFloats(pixels, width, height, orientation);
+    oriented.bitDepth = bps;
+    return oriented;
   }
 
-  // ---------- Image Loader (JPEG / PNG / WebP / 8- & 16-bit TIFF) ----------
+  // ---------- Image Loader (JPEG / PNG / WebP / 8-, 16- & 32-bit TIFF) ----------
 
   function downsampleFloatRGBA(src, srcW, srcH, maxDim) {
     const scale = Math.min(1.0, maxDim / Math.max(srcW, srcH));
@@ -1583,7 +2163,7 @@
     const ext = (file.name.split(".").pop() || "").toLowerCase();
     if (ext === "tif" || ext === "tiff") {
       const buf = await file.arrayBuffer();
-      const tiff = decodeTIFF(buf);
+      const tiff = await decodeTIFF(buf);
       if (tiff) {
         return {
           pixels: tiff.pixels,
@@ -1591,10 +2171,10 @@
           height: tiff.height,
           nativeWidth: tiff.width,
           nativeHeight: tiff.height,
-          bitDepth: 16,
+          bitDepth: tiff.bitDepth || 16,
         };
       }
-      // Fallback to native browser TIFF decoding (e.g. Safari supports LZW/Deflate TIFFs natively)
+      // Fallback to native browser TIFF decoding
       return decodeViaBrowserImage(file);
     }
     return decodeViaBrowserImage(file);
@@ -1617,24 +2197,50 @@
       ? { pixels: fullFloats, width: fullW, height: fullH }
       : downsampleFloatRGBA(fullFloats, fullW, fullH, maxDim);
 
-    const maxTex = probeWebGL2MaxTextureSize();
-    const forceCPU = maxTex === 0 || scaled.width > maxTex || scaled.height > maxTex;
-    const offscreen = document.createElement("canvas");
-    const renderer = new UnmaskRenderer(offscreen, { forceCPU });
-    renderer.uploadSource(scaled.pixels, scaled.width, scaled.height);
-    const dims = renderer.render(recipe, stats);
-
     const mime = format === "png" ? "image/png" : "image/jpeg";
     const q = format === "png" ? undefined : Math.min(Math.max(quality, 0.50), 1.0);
-    let blob = await new Promise((resolve, reject) => {
-      offscreen.toBlob((b) => (b ? resolve(b) : reject(new Error("Export failed"))), mime, q);
-    });
-    // Explicitly release temporary WebGL context
-    if (renderer.gl) {
-      if (renderer.tex) renderer.gl.deleteTexture(renderer.tex);
-      const lose = renderer.gl.getExtension("WEBGL_lose_context");
-      if (lose) lose.loseContext();
+
+    const shared = getSharedExportRenderer();
+    const useGPU = Boolean(
+      shared && shared.gl && !shared.contextLost && !shared.gl.isContextLost() &&
+      scaled.width <= shared.maxTexSize && scaled.height <= shared.maxTexSize
+    );
+
+    let dims;
+    let blob;
+    if (useGPU) {
+      try {
+        shared.uploadSource(scaled.pixels, scaled.width, scaled.height);
+        if (scaled.pixels !== fullFloats) scaled.pixels = null;
+        dims = shared.render(recipe, stats);
+        // Immediately shrink source RGBA32F VRAM texture back to 1x1 before async toBlob()
+        shared.shrinkSourceTexture();
+        blob = await new Promise((resolve, reject) => {
+          shared.canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Export failed"))), mime, q);
+        });
+      } finally {
+        shared.shrinkSourceTexture();
+        shared.canvas.width = 1;
+        shared.canvas.height = 1;
+      }
+    } else {
+      const offscreen = document.createElement("canvas");
+      const cpuRenderer = new UnmaskRenderer(offscreen, { forceCPU: true });
+      try {
+        cpuRenderer.uploadSource(scaled.pixels, scaled.width, scaled.height);
+        if (scaled.pixels !== fullFloats) scaled.pixels = null;
+        dims = cpuRenderer.render(recipe, stats);
+        cpuRenderer.srcFloats = null;
+        blob = await new Promise((resolve, reject) => {
+          offscreen.toBlob((b) => (b ? resolve(b) : reject(new Error("Export failed"))), mime, q);
+        });
+      } finally {
+        cpuRenderer.srcFloats = null;
+        offscreen.width = 1;
+        offscreen.height = 1;
+      }
     }
+
     if (format !== "png" && metadata && global.UnmaskEncoders && typeof global.UnmaskEncoders.injectJPEGExif === "function") {
       blob = await global.UnmaskEncoders.injectJPEGExif(blob, metadata);
     }

@@ -10,7 +10,6 @@
   const E = window.UnmaskEncoders || null;
 
   const PREVIEW_MAX_DIM = 1800;
-  const ANALYSIS_MAX_DIM = 512;
   const THUMB_MAX_DIM = 240;
   const MAX_RESIDENT_PREVIEWS = 3;
   const MAX_UNDO_HISTORY = 60;
@@ -86,12 +85,14 @@
 
   // ---------- DOM References ----------
   const $ = (id) => document.getElementById(id);
+  const studioShell = $("studioShell") || document.querySelector(".studio-shell");
   const previewCanvas = $("previewCanvas");
   const histCanvas = $("histogramCanvas");
   const stageCol = $("stageCol");
   const emptyState = $("emptyState");
   const rawNotice = $("rawNotice");
   const rawNoticeText = $("rawNoticeText");
+  const btnNoticeSample = $("btnNoticeSample");
   const hudPill = $("hudPill");
   const stateBadge = $("stateBadge");
   const statusPill = $("statusPill");
@@ -148,6 +149,7 @@
   const btnClearMeta = $("btnClearMeta");
 
   const renderer = new C.UnmaskRenderer(previewCanvas);
+  state.renderer = renderer;
   const thumbCanvas = document.createElement("canvas");
 
   // ---------- Utilities ----------
@@ -286,8 +288,11 @@
     liveAnnounce.textContent = msg;
   }
 
-  function showNotice(html) {
+  function showNotice(html, { allowSample = false } = {}) {
     rawNoticeText.innerHTML = html;
+    if (btnNoticeSample) {
+      btnNoticeSample.hidden = !allowSample || state.frames.length > 0;
+    }
     rawNotice.classList.add("visible");
   }
 
@@ -616,6 +621,9 @@
 
   function renderFilmstrip() {
     const showRoll = state.frames.length >= 2;
+    const activeElBefore = document.activeElement;
+    const hadFilmstripFocus = !!(activeElBefore && filmstripStrip.contains(activeElBefore));
+
     rollBar.hidden = !showRoll;
     filmstripBar.hidden = !showRoll;
     batchExportRow.hidden = !showRoll;
@@ -631,14 +639,20 @@
       const isActive = f.id === state.activeId;
       const isSelected = state.selectedIds.has(f.id);
 
-      const card = document.createElement("div");
+      const wrap = document.createElement("div");
+      wrap.className = "film-card-wrap" + (isActive ? " is-active" : "") + (isSelected && !isActive ? " is-selected" : "");
+      wrap.setAttribute("role", "listitem");
+      wrap.dataset.frameId = String(f.id);
+
+      const card = document.createElement("button");
+      card.type = "button";
       card.className = "film-card" + (isActive ? " is-active" : "") + (isSelected && !isActive ? " is-selected" : "");
-      card.setAttribute("role", "option");
-      card.setAttribute("aria-selected", String(isSelected));
+      card.setAttribute("aria-current", isActive ? "true" : "false");
+      card.setAttribute("aria-pressed", String(isSelected));
       card.setAttribute("tabindex", isActive ? "0" : "-1");
       card.dataset.frameId = String(f.id);
 
-      const thumbWrap = document.createElement("div");
+      const thumbWrap = document.createElement("span");
       thumbWrap.className = "film-thumb-wrap";
 
       if (f.thumbUrl) {
@@ -660,6 +674,15 @@
       num.textContent = `#${i + 1}`;
       thumbWrap.appendChild(num);
 
+      const nameEl = document.createElement("span");
+      nameEl.className = "film-name";
+      nameEl.textContent = f.title;
+      nameEl.title = f.fileName;
+
+      card.appendChild(thumbWrap);
+      card.appendChild(nameEl);
+      card.addEventListener("click", (ev) => handleFilmstripClick(f.id, ev));
+
       const rmBtn = document.createElement("button");
       rmBtn.type = "button";
       rmBtn.className = "film-remove";
@@ -670,26 +693,22 @@
         ev.stopPropagation();
         removeFramesByIds([f.id]);
       });
-      thumbWrap.appendChild(rmBtn);
 
-      const nameEl = document.createElement("span");
-      nameEl.className = "film-name";
-      nameEl.textContent = f.title;
-      nameEl.title = f.fileName;
-
-      card.appendChild(thumbWrap);
-      card.appendChild(nameEl);
-
-      card.addEventListener("click", (ev) => handleFilmstripClick(f.id, ev));
-      frag.appendChild(card);
+      wrap.appendChild(card);
+      wrap.appendChild(rmBtn);
+      frag.appendChild(wrap);
     }
 
     filmstripStrip.innerHTML = "";
     filmstripStrip.appendChild(frag);
 
     const activeEl = filmstripStrip.querySelector(".film-card.is-active");
+    if (hadFilmstripFocus && activeEl) {
+      activeEl.focus({ preventScroll: true });
+    }
     if (activeEl && typeof activeEl.scrollIntoView === "function") {
-      activeEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+      const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      activeEl.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest", inline: "nearest" });
     }
   }
 
@@ -728,6 +747,13 @@
     const loaded = !!frame;
     const recipe = frame ? frame.recipe : C.defaultRecipe();
 
+    if (studioShell) {
+      studioShell.classList.toggle("has-frame", state.frames.length > 0);
+    }
+    if (btnNoticeSample && state.frames.length > 0) {
+      btnNoticeSample.hidden = true;
+    }
+
     emptyState.classList.toggle("hidden", loaded);
     previewCanvas.classList.toggle("visible", loaded);
 
@@ -749,21 +775,38 @@
     }
 
     document.querySelectorAll(".mode-seg-btn").forEach((btn) => {
-      btn.classList.toggle("active", Number(btn.dataset.mode) === recipe.conversionModel);
+      const isActive = Number(btn.dataset.mode) === recipe.conversionModel;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-pressed", String(isActive));
     });
 
-    btnBeforeAfter.classList.toggle("btn-active-amber", loaded && !recipe.isConverted);
+    const isShowingNeg = loaded && !recipe.isConverted;
+    btnBeforeAfter.classList.toggle("btn-active-amber", isShowingNeg);
+    btnBeforeAfter.setAttribute("aria-pressed", String(isShowingNeg));
     const baSpan = btnBeforeAfter.querySelector("span");
     if (baSpan) {
       baSpan.textContent = !loaded || recipe.isConverted ? "Before / After" : "Viewing Negative";
     }
-    btnFlipH.classList.toggle("btn-active", loaded && recipe.flipHorizontal);
-    btnRotate.classList.toggle("btn-active", loaded && recipe.rotationQuarterTurns !== 0);
+
+    const isFlipped = loaded && recipe.flipHorizontal;
+    btnFlipH.classList.toggle("btn-active", isFlipped);
+    btnFlipH.setAttribute("aria-pressed", String(isFlipped));
+
     const deg = (((recipe.rotationQuarterTurns % 4) + 4) % 4) * 90;
+    const isRotated = loaded && deg !== 0;
+    btnRotate.classList.toggle("btn-active", isRotated);
+    btnRotate.setAttribute("aria-pressed", String(isRotated));
     btnRotate.title = deg ? `Rotate 90° Clockwise (${deg}°)` : "Rotate 90° Clockwise";
-    btnPickBase.classList.toggle("btn-active-amber", loaded && state.isPickingBase);
-    previewCanvas.classList.toggle("picking", loaded && state.isPickingBase);
-    btnResetBase.style.display = loaded && recipe.hasCustomFilmBase ? "inline-flex" : "none";
+    btnRotate.setAttribute(
+      "aria-label",
+      deg ? `Rotate 90 degrees clockwise (currently ${deg} degrees)` : "Rotate 90 degrees clockwise"
+    );
+
+    const isPicking = loaded && state.isPickingBase;
+    btnPickBase.classList.toggle("btn-active-amber", isPicking);
+    btnPickBase.setAttribute("aria-pressed", String(isPicking));
+    previewCanvas.classList.toggle("picking", isPicking);
+    btnResetBase.hidden = !(loaded && recipe.hasCustomFilmBase);
 
     if (stateBadge) {
       if (!loaded) {
@@ -852,7 +895,13 @@
   function updateExportUI() {
     const frame = getActiveFrame();
     const ext = state.exportFormat === "png" ? "png" : (state.exportFormat === "tiff" ? "tif" : "jpg");
-    qualityRow.style.display = state.exportFormat === "jpeg" ? "flex" : "none";
+    qualityRow.hidden = state.exportFormat !== "jpeg";
+
+    document.querySelectorAll(".fmt-seg-btn").forEach((b) => {
+      const active = b.dataset.fmt === state.exportFormat;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", String(active));
+    });
 
     if (!frame) {
       exportBtn.textContent = "Export Converted Positive";
@@ -884,14 +933,14 @@
     btnBatchFolder.hidden = !supportsDirPicker;
     btnBatchFolder.disabled = state.isBusy;
     btnBatchZip.disabled = state.isBusy;
+    btnBatchZip.classList.toggle("btn-zip-compact", supportsDirPicker);
     if (supportsDirPicker) {
       btnBatchFolder.textContent = `Save ${targetNoun} to Folder…`;
       btnBatchZip.textContent = ".ZIP";
-      btnBatchZip.style.flex = "0 0 auto";
       btnBatchZip.title = `Download ${targetNoun} as a single .zip archive`;
     } else {
       btnBatchZip.textContent = `Export ${targetNoun} as .ZIP`;
-      btnBatchZip.style.flex = "1";
+      btnBatchZip.title = `Download ${targetNoun} as a single .zip archive`;
     }
   }
 
@@ -1069,6 +1118,8 @@
       state.isPickingBase = false;
       state.undoStack.length = 0;
       state.redoStack.length = 0;
+      state.renderer?.clearSource?.();
+      window.UnmaskRawDecoder?.releaseMemory?.();
       drawHistogram(null);
       statusPill.textContent = `${renderer.backend} · Ready`;
       renderFilmstrip();
@@ -1092,7 +1143,12 @@
 
   function clearAllFrames() {
     if (state.isBusy) return;
-    removeFramesByIds(state.frames.map((f) => f.id));
+    if (state.frames.length > 0) {
+      removeFramesByIds(state.frames.map((f) => f.id));
+    } else {
+      state.renderer?.clearSource?.();
+      window.UnmaskRawDecoder?.releaseMemory?.();
+    }
   }
 
   function copySettings() {
@@ -1141,9 +1197,8 @@
     const nativeH = decoded.nativeHeight || decoded.height;
 
     const prev = C.downsampleFloatRGBA(decoded.pixels, decoded.width, decoded.height, PREVIEW_MAX_DIM);
-    const ana = C.downsampleFloatRGBA(prev.pixels, prev.width, prev.height, ANALYSIS_MAX_DIM);
-    const thumb = C.downsampleFloatRGBA(ana.pixels, ana.width, ana.height, THUMB_MAX_DIM);
-    const stats = C.analyzeFrame(ana.pixels, ana.width, ana.height);
+    const thumb = C.downsampleFloatRGBA(prev.pixels, prev.width, prev.height, THUMB_MAX_DIM);
+    const stats = C.analyzeFrame(prev.pixels, prev.width, prev.height);
 
     const frame = {
       id: nextFrameId++,
@@ -1186,8 +1241,11 @@
         decoded = await C.decodeViaBrowserImage("./assets/sample-negative.jpg");
       }
 
-      // Replace existing roll with single sample frame for clean demo
-      clearAllFrames();
+      const hasUserFrames = state.frames.some((f) => !f.isSample);
+      if (!hasUserFrames) {
+        // Replace existing sample-only state for a clean demo
+        clearAllFrames();
+      }
       const frame = createFrameFromDecoded(decoded, {
         title: "DSC_0003",
         fileName: "DSC_0003.jpg",
@@ -1199,6 +1257,9 @@
       recomputeRollStats();
       renderThumbnailForFrame(frame);
       selectFrame(frame.id);
+      if (hasUserFrames) {
+        announce("Added sample negative to your loaded roll.");
+      }
     } catch {
       showNotice(`<strong>Could not load sample negative.</strong> Drop any local RAW, TIFF, JPEG, PNG, or WebP directly onto the canvas.`);
       statusPill.textContent = `${renderer.backend} · Ready`;
@@ -1209,7 +1270,10 @@
     if (state.isBusy) return;
     const files = Array.from(rawFiles || []).filter(isSupportedFile);
     if (!files.length) {
-      showNotice(`<strong>No supported film scans found.</strong> Drop Camera RAW (<code>.NEF</code>, <code>.CR3</code>, <code>.ARW</code>, <code>.DNG</code>…), 8/16-bit TIFF, JPEG, PNG, or WebP files.`);
+      showNotice(
+        `<strong>No supported film scans found.</strong> Drop Camera RAW (<code>.NEF</code>, <code>.CR3</code>, <code>.ARW</code>, <code>.DNG</code>…), 8/16-bit TIFF, JPEG, PNG, or WebP files.`,
+        { allowSample: true }
+      );
       return;
     }
 
@@ -1380,7 +1444,7 @@
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
   async function renderFrameExportBlob(frame, signal, onProgress) {
@@ -1388,6 +1452,25 @@
     try {
       const stats = effectiveStatsFor(frame);
       const metadata = buildExportMetadata(frame);
+      if (state.exportFormat === "tiff") {
+        if (!E || typeof E.encodeTIFF16 !== "function") {
+          throw new Error("16-bit TIFF encoder not loaded");
+        }
+        const scale = Math.min(Math.max(state.exportScale / 100.0, 0.25), 1.0);
+        const res16 = C.renderToRGBA16(
+          full.pixels,
+          full.width,
+          full.height,
+          frame.recipe,
+          stats,
+          { scale, channels: 3 }
+        );
+        // Release decoded float buffer before encodeTIFF16 allocates output buffers
+        if (full.owned) {
+          full.pixels = null;
+        }
+        return E.encodeTIFF16(res16.data, res16.width, res16.height, metadata);
+      }
       const result = await C.exportProcessedBlob(
         full.pixels,
         full.width,
@@ -1436,6 +1519,7 @@
         showNotice(`<strong>Export error:</strong> ${escapeHtml(err && err.message ? err.message : err)}`);
       }
     } finally {
+      window.UnmaskRawDecoder?.releaseMemory?.();
       state.isBusy = false;
       state.activeAbort = null;
       hideProgress();
@@ -1467,7 +1551,7 @@
 
     const ext = state.exportFormat === "png" ? "png" : (state.exportFormat === "tiff" ? "tif" : "jpg");
     const usedNames = new Set();
-    const zipFiles = [];
+    const zipEntries = [];
     let exported = 0;
 
     try {
@@ -1490,8 +1574,15 @@
           await writable.write(blob);
           await writable.close();
         } else {
-          const data = new Uint8Array(await blob.arrayBuffer());
-          zipFiles.push({ name: outName, data });
+          if (!E || typeof E.crc32 !== "function") {
+            throw new Error("ZIP encoder unavailable.");
+          }
+          let crc;
+          {
+            const buf = new Uint8Array(await blob.arrayBuffer());
+            crc = E.crc32(buf);
+          }
+          zipEntries.push({ name: outName, blob, size: blob.size, crc });
         }
 
         exported += 1;
@@ -1499,12 +1590,12 @@
         await new Promise((r) => setTimeout(r, 0));
       }
 
-      if (!ac.signal.aborted && !dirHandle && zipFiles.length > 0) {
+      if (!ac.signal.aborted && !dirHandle && zipEntries.length > 0) {
         if (!E || typeof E.buildStoreZip !== "function") {
           throw new Error("ZIP encoder unavailable.");
         }
-        showProgress("Packaging Unmask_Roll.zip…", 0.98, `${zipFiles.length} files`);
-        const zipBlob = E.buildStoreZip(zipFiles);
+        showProgress("Packaging Unmask_Roll.zip…", 0.98, `${zipEntries.length} files`);
+        const zipBlob = E.buildStoreZip(zipEntries);
         const stockPart = sanitizeFilenamePart(state.metadata.filmStock || "").replace(/\s+/g, "_");
         const zipName = stockPart ? `${stockPart}_Unmask.zip` : "Unmask_Roll.zip";
         triggerBlobDownload(zipBlob, zipName);
@@ -1518,7 +1609,8 @@
         showNotice(`<strong>Batch export error:</strong> ${escapeHtml(err && err.message ? err.message : err)}`);
       }
     } finally {
-      zipFiles.length = 0;
+      zipEntries.length = 0;
+      window.UnmaskRawDecoder?.releaseMemory?.();
       state.isBusy = false;
       state.activeAbort = null;
       hideProgress();
@@ -1572,11 +1664,15 @@
   btnUndo.addEventListener("click", () => performUndoRedo(false));
   btnRedo.addEventListener("click", () => performUndoRedo(true));
 
-  btnBeforeAfter.addEventListener("click", () => {
+  function toggleBeforeAfter() {
     const frame = getActiveFrame();
     if (!frame || state.isBusy) return;
-    applyRecipeMutation(frame, (f) => { f.recipe.isConverted = !f.recipe.isConverted; });
-  });
+    frame.recipe.isConverted = !frame.recipe.isConverted;
+    syncControlsFromRecipe();
+    scheduleRender();
+  }
+
+  btnBeforeAfter.addEventListener("click", toggleBeforeAfter);
 
   btnFlipH.addEventListener("click", () => {
     const frame = getActiveFrame();
@@ -1607,10 +1703,11 @@
     const frame = getActiveFrame();
     if (!frame || state.isBusy) return;
     state.isPickingBase = false;
+    const defaults = C.defaultRecipe();
     applyRecipeMutation(frame, (f) => {
-      const model = f.recipe.conversionModel;
-      f.recipe = C.defaultRecipe();
-      f.recipe.conversionModel = model;
+      for (const s of SLIDERS) {
+        f.recipe[s.key] = defaults[s.key];
+      }
     });
   });
 
@@ -1655,20 +1752,44 @@
     });
   });
 
+  previewCanvas.addEventListener("webglcontextrestored", () => {
+    const frame = getActiveFrame();
+    if (frame && frame.previewPixels) {
+      state.uploadedFrameId = null;
+      scheduleRender();
+    }
+  });
+
   // Tone / Colour tabs inside the fine-tune drawer
   const tuneTabs = Array.from(document.querySelectorAll(".tune-tab"));
   const tabTone = $("tabTone");
   const tabColour = $("tabColour");
-  tuneTabs.forEach((tab) => {
-    tab.addEventListener("click", () => {
-      const target = tab.dataset.tab;
-      tuneTabs.forEach((t) => {
-        const active = t.dataset.tab === target;
-        t.classList.toggle("is-active", active);
-        t.setAttribute("aria-selected", String(active));
-      });
-      if (tabTone) tabTone.hidden = target !== "tone";
-      if (tabColour) tabColour.hidden = target !== "colour";
+  function activateTuneTab(target, shouldFocus = false) {
+    tuneTabs.forEach((t) => {
+      const active = t.dataset.tab === target;
+      t.classList.toggle("is-active", active);
+      t.setAttribute("aria-selected", String(active));
+      t.setAttribute("tabindex", active ? "0" : "-1");
+      if (active && shouldFocus) t.focus();
+    });
+    if (tabTone) tabTone.hidden = target !== "tone";
+    if (tabColour) tabColour.hidden = target !== "colour";
+  }
+  tuneTabs.forEach((tab, idx) => {
+    tab.addEventListener("click", () => activateTuneTab(tab.dataset.tab, false));
+    tab.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        const dir = e.key === "ArrowRight" ? 1 : -1;
+        const nextTab = tuneTabs[(idx + dir + tuneTabs.length) % tuneTabs.length];
+        activateTuneTab(nextTab.dataset.tab, true);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        activateTuneTab(tuneTabs[0].dataset.tab, true);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        activateTuneTab(tuneTabs[tuneTabs.length - 1].dataset.tab, true);
+      }
     });
   });
 
@@ -1713,7 +1834,6 @@
   document.querySelectorAll(".fmt-seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.exportFormat = btn.dataset.fmt;
-      document.querySelectorAll(".fmt-seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
       updateExportUI();
     });
   });
@@ -1795,8 +1915,7 @@
         const ta = document.createElement("textarea");
         ta.value = text;
         ta.setAttribute("readonly", "");
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
+        ta.className = "sr-only";
         document.body.appendChild(ta);
         ta.select();
         try { document.execCommand("copy"); } catch { /* no-op */ }
@@ -1806,19 +1925,31 @@
     });
   }
 
-  // Keyboard shortcuts (strictly guarded against text input focus)
+  // Keyboard shortcuts (strictly guarded against text input and interactive control focus)
   window.addEventListener("keydown", (e) => {
     if (isTextInputElement(e.target)) return;
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
+    const target = e.target instanceof Element ? e.target : null;
+    const inFilmstrip = !!(target && filmstripStrip && filmstripStrip.contains(target));
+    const isInteractiveControl = !!(
+      target &&
+      target.closest('input, textarea, select, [contenteditable="true"], [role="tab"], button, a, summary')
+    );
 
     if (e.key === "\\" && getActiveFrame() && !mod && !e.altKey) {
       e.preventDefault();
-      applyRecipeMutation(getActiveFrame(), (f) => { f.recipe.isConverted = !f.recipe.isConverted; });
+      toggleBeforeAfter();
     } else if (e.key === "Escape" && state.isPickingBase) {
       state.isPickingBase = false;
       syncControlsFromRecipe();
-    } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !mod && !e.altKey && state.frames.length >= 2) {
+    } else if (
+      (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+      !mod &&
+      !e.altKey &&
+      state.frames.length >= 2 &&
+      (inFilmstrip || !isInteractiveControl)
+    ) {
       e.preventDefault();
       navigateFrame(e.key === "ArrowRight" ? 1 : -1, e.shiftKey);
     } else if (mod && key === "z" && !e.altKey) {
@@ -1856,7 +1987,7 @@
       window.location.hostname === "127.0.0.1")
   ) {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
+      navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => {});
     });
   }
 

@@ -1,43 +1,43 @@
 /*
-  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' data: blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests
+  Cross-Origin-Opener-Policy: same-origin
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()
 
-/assets/*
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+/
+  Cache-Control: public, max-age=0, must-revalidate
 
-/wasm/*
-  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
+/*.html
+  Cache-Control: public, max-age=0, must-revalidate
 
-/styles.css
-  Cache-Control: public, max-age=3600
+/*.js
+  Cache-Control: public, max-age=0, must-revalidate
 
-/app.js
-  Cache-Control: public, max-age=3600
-
-/converter.js
-  Cache-Control: public, max-age=3600
-
-/encoders.js
-  Cache-Control: public, max-age=3600
-
-/raw-decoder.js
-  Cache-Control: public, max-age=3600
-
-/raw-worker.js
-  Cache-Control: public, max-age=3600
-
-/manifest.webmanifest
-  Cache-Control: public, max-age=3600
+/*.css
+  Cache-Control: public, max-age=0, must-revalidate
 
 /sw.js
-  Cache-Control: no-cache
+  ! Cache-Control
+  Cache-Control: public, max-age=0, must-revalidate
+
+/manifest.webmanifest
+  Cache-Control: public, max-age=0, must-revalidate
 
 /llms.txt
   Content-Type: text/markdown; charset=utf-8
-  Cache-Control: public, max-age=3600
+  Cache-Control: public, max-age=0, must-revalidate
 
 /sitemap.xml
   Cache-Control: public, max-age=3600
+
+/wasm/*
+  Cache-Control: public, max-age=0, must-revalidate
+
+/assets/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/assets/fonts/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
