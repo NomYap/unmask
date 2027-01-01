@@ -187,6 +187,69 @@ public struct UnmaskApp: App {
             exit(1)
         }
 
+        // Verify 9x9 median patch sampling (robust against outlier) & 1-Click Neutral White Balance solver
+        var patchPixels = Array<Float>(repeating: 0.4, count: 16 * 16 * 4)
+        for i in 0..<(16 * 16) {
+            patchPixels[i * 4 + 0] = 0.65
+            patchPixels[i * 4 + 1] = 0.35
+            patchPixels[i * 4 + 2] = 0.18
+            patchPixels[i * 4 + 3] = 1.0
+        }
+        // Inject single white dust outlier at center
+        patchPixels[(8 * 16 + 8) * 4 + 0] = 1.0
+        patchPixels[(8 * 16 + 8) * 4 + 1] = 1.0
+        patchPixels[(8 * 16 + 8) * 4 + 2] = 1.0
+        guard let patchMed = RollAnalyzer.sampleSourcePatchMedian(width: 16, height: 16, pixelsSRGBA: patchPixels, normalizedU: 0.5, normalizedV: 0.5, radius: 4),
+              abs(patchMed.x - RollAnalyzer.srgbToLin(0.65)) < 1e-5,
+              abs(patchMed.y - RollAnalyzer.srgbToLin(0.35)) < 1e-5,
+              abs(patchMed.z - RollAnalyzer.srgbToLin(0.18)) < 1e-5 else {
+            print("SELF-TEST FAILED: sampleSourcePatchMedian failed outlier rejection")
+            exit(1)
+        }
+
+        // Cyan-cast negative sample (bright R / dark B -> cyan positive) should neutralize cleanly
+        let cyanSampleLin = SIMD3<Float>(0.42, 0.14, 0.032)
+        let wbSol = MetalFilmProcessor.shared.solveNeutralWhiteBalance(
+            sampleRgbLin: cyanSampleLin,
+            stats: stats,
+            recipe: FilmEditRecipe()
+        )
+        let beforeChroma = max(abs(wbSol.beforeRgb.x - wbSol.beforeRgb.y), abs(wbSol.beforeRgb.z - wbSol.beforeRgb.y))
+        let afterChroma = max(abs(wbSol.afterRgb.x - wbSol.afterRgb.y), abs(wbSol.afterRgb.z - wbSol.afterRgb.y))
+        guard wbSol.ok, beforeChroma > 0.05, afterChroma < 0.015 else {
+            print("SELF-TEST FAILED: solveNeutralWhiteBalance failed to neutralize cyan cast (ok=\(wbSol.ok), before=\(beforeChroma), after=\(afterChroma))")
+            exit(1)
+        }
+        let darkWB = MetalFilmProcessor.shared.solveNeutralWhiteBalance(
+            sampleRgbLin: SIMD3<Float>(0.98, 0.90, 0.85),
+            stats: stats,
+            recipe: FilmEditRecipe()
+        )
+        guard !darkWB.ok, darkWB.reason == .tooDark else {
+            print("SELF-TEST FAILED: solveNeutralWhiteBalance must reject too-dark output")
+            exit(1)
+        }
+        let brightWB = MetalFilmProcessor.shared.solveNeutralWhiteBalance(
+            sampleRgbLin: SIMD3<Float>(0.01, 0.004, 0.001),
+            stats: stats,
+            recipe: FilmEditRecipe()
+        )
+        guard !brightWB.ok, brightWB.reason == .tooBright else {
+            print("SELF-TEST FAILED: solveNeutralWhiteBalance must reject too-bright output")
+            exit(1)
+        }
+        var bwCheckRecipe = FilmEditRecipe()
+        bwCheckRecipe.conversionModel = .blackAndWhite
+        let bwWB = MetalFilmProcessor.shared.solveNeutralWhiteBalance(
+            sampleRgbLin: cyanSampleLin,
+            stats: stats,
+            recipe: bwCheckRecipe
+        )
+        guard !bwWB.ok, bwWB.reason == .bwMode else {
+            print("SELF-TEST FAILED: solveNeutralWhiteBalance must reject B&W mode")
+            exit(1)
+        }
+
         // 4. Verify Match Reference Positive Codable round-trip, legacy decode defaults, and buildUniforms priority
         var fittedRecipe = FilmEditRecipe()
         fittedRecipe.hasFittedReference = true
@@ -1026,6 +1089,11 @@ public struct UnmaskApp: App {
                 }
                 .keyboardShortcut("b", modifiers: [.command, .shift])
                 .disabled(viewModel.items.isEmpty)
+
+                Button(viewModel.isPickingNeutral ? "Cancel Pick Neutral (W)" : "Pick Neutral White Balance… (W)") {
+                    viewModel.togglePickNeutral()
+                }
+                .disabled(viewModel.items.isEmpty || viewModel.selectedItem?.recipe.conversionModel == .blackAndWhite)
 
                 Button("Match Reference Positive Photo…") {
                     viewModel.matchReferencePositive()

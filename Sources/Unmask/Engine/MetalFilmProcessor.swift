@@ -5,6 +5,23 @@ import ImageIO
 import UniformTypeIdentifiers
 import simd
 
+public struct NeutralWBSolution: Equatable {
+    public enum FailureReason: String, Equatable {
+        case invalidSample = "invalid-sample"
+        case bwMode = "bw-mode"
+        case tooDark = "too-dark"
+        case tooBright = "too-bright"
+    }
+
+    public let ok: Bool
+    public let reason: FailureReason?
+    public let temperature: Double
+    public let tint: Double
+    public let beforeRgb: SIMD3<Double>
+    public let afterRgb: SIMD3<Double>
+    public let clamped: Bool
+}
+
 public struct ShaderUniforms {
     /// x: baseR, y: baseG, z: baseB, w: pad
     public var baseRGB: SIMD4<Float> = .zero
@@ -946,6 +963,160 @@ public final class MetalFilmProcessor {
                 outputPtr[oIdx + 3] = 65535
             }
         }
+    }
+
+    /// 1-Click Neutral White Balance solver: finds integer `(temperature, tint)` in `[-100, 100]^2`
+    /// that renders the sampled negative patch neutral through the exact 1x1 Swift CPU pipeline
+    /// (bit-exact parity with Web Studio `UnmaskConverter.solveNeutralWhiteBalance`).
+    public func solveNeutralWhiteBalance(
+        sampleRgbLin: SIMD3<Float>,
+        stats: ChannelDensityStats,
+        recipe: FilmEditRecipe,
+        rollAdjustedStats: ChannelDensityStats? = nil
+    ) -> NeutralWBSolution {
+        guard sampleRgbLin.x.isFinite, sampleRgbLin.y.isFinite, sampleRgbLin.z.isFinite else {
+            return NeutralWBSolution(
+                ok: false, reason: .invalidSample,
+                temperature: recipe.temperature, tint: recipe.tint,
+                beforeRgb: .zero, afterRgb: .zero, clamped: false
+            )
+        }
+        guard recipe.conversionModel != .blackAndWhite else {
+            return NeutralWBSolution(
+                ok: false, reason: .bwMode,
+                temperature: recipe.temperature, tint: recipe.tint,
+                beforeRgb: .zero, afterRgb: .zero, clamped: false
+            )
+        }
+
+        let activeStats = rollAdjustedStats ?? stats
+        let px1: [Float] = [
+            RollAnalyzer.linToExtendedSrgb(sampleRgbLin.x),
+            RollAnalyzer.linToExtendedSrgb(sampleRgbLin.y),
+            RollAnalyzer.linToExtendedSrgb(sampleRgbLin.z),
+            1.0
+        ]
+        var evalRec = recipe
+        evalRec.isConverted = true
+        evalRec.sharpness = 0.0
+        evalRec.flipHorizontal = false
+        evalRec.rotationQuarterTurns = 0
+        evalRec.crop = nil
+
+        var u = buildUniforms(
+            recipe: evalRec,
+            stats: activeStats,
+            inputIsLinear: false,
+            autoPreviewSharp: 0.0,
+            ignoreCrop: true
+        )
+
+        var outBuf = Array<UInt16>(repeating: 0, count: 4)
+        func evalOne(_ tempVal: Double, _ tintVal: Double) -> SIMD3<Double> {
+            u.color.y = Self.finite(Float(tempVal / 100.0), fallback: 0.0, min: -2.0, max: 2.0)
+            u.color.z = Self.finite(Float(tintVal / 100.0), fallback: 0.0, min: -2.0, max: 2.0)
+            outBuf.withUnsafeMutableBufferPointer { ptr in
+                Self.renderCPUFallback(
+                    inputFloats: px1,
+                    srcWidth: 1,
+                    srcHeight: 1,
+                    outWidth: 1,
+                    outHeight: 1,
+                    uniforms: u,
+                    outputPtr: ptr
+                )
+            }
+            return SIMD3<Double>(
+                Double(outBuf[0]) / 65535.0,
+                Double(outBuf[1]) / 65535.0,
+                Double(outBuf[2]) / 65535.0
+            )
+        }
+
+        let startTemp = min(max(recipe.temperature.isFinite ? recipe.temperature : 0.0, -100.0), 100.0).rounded()
+        let startTint = min(max(recipe.tint.isFinite ? recipe.tint : 0.0, -100.0), 100.0).rounded()
+        let beforeRgb = evalOne(startTemp, startTint)
+
+        if max(beforeRgb.x, max(beforeRgb.y, beforeRgb.z)) < 0.04 {
+            return NeutralWBSolution(
+                ok: false, reason: .tooDark,
+                temperature: startTemp, tint: startTint,
+                beforeRgb: beforeRgb, afterRgb: beforeRgb, clamped: false
+            )
+        }
+        if min(beforeRgb.x, min(beforeRgb.y, beforeRgb.z)) > 0.96 {
+            return NeutralWBSolution(
+                ok: false, reason: .tooBright,
+                temperature: startTemp, tint: startTint,
+                beforeRgb: beforeRgb, afterRgb: beforeRgb, clamped: false
+            )
+        }
+
+        func evalLoss(_ tempVal: Double, _ tintVal: Double) -> (err: Double, rgb: SIMD3<Double>) {
+            let rgb = evalOne(tempVal, tintVal)
+            let dr = rgb.x - rgb.y
+            let db = rgb.z - rgb.y
+            let tN = tempVal / 100.0
+            let nN = tintVal / 100.0
+            return (dr * dr + db * db + 1e-6 * (tN * tN + nN * nN), rgb)
+        }
+
+        let steps: [Double] = [32.0, 16.0, 8.0, 4.0, 2.0, 1.0]
+        let dirs: [(Double, Double)] = [
+            (-1, -1), (0, -1), (1, -1),
+            (-1,  0),          (1,  0),
+            (-1,  1), (0,  1), (1,  1)
+        ]
+
+        func descend(from seedTemp: Double, _ seedTint: Double) -> (temp: Double, tint: Double, err: Double) {
+            var curT = seedTemp
+            var curN = seedTint
+            var cur = evalLoss(curT, curN)
+            for step in steps {
+                for _ in 0..<6 {
+                    var bestT = curT
+                    var bestN = curN
+                    var best = cur
+                    for (dx, dy) in dirs {
+                        let nt = min(max(curT + dx * step, -100.0), 100.0)
+                        let nn = min(max(curN + dy * step, -100.0), 100.0)
+                        if nt == curT && nn == curN { continue }
+                        let cand = evalLoss(nt, nn)
+                        if cand.err < best.err {
+                            bestT = nt
+                            bestN = nn
+                            best = cand
+                        }
+                    }
+                    if bestT == curT && bestN == curN { break }
+                    curT = bestT
+                    curN = bestN
+                    cur = best
+                }
+            }
+            return (curT, curN, cur.err)
+        }
+
+        var bestSol = descend(from: startTemp, startTint)
+        if startTemp != 0.0 || startTint != 0.0 {
+            let zeroSol = descend(from: 0.0, 0.0)
+            if zeroSol.err < bestSol.err {
+                bestSol = zeroSol
+            }
+        }
+
+        let finalTemp = bestSol.temp.rounded()
+        let finalTint = bestSol.tint.rounded()
+        let afterRgb = evalOne(finalTemp, finalTint)
+        return NeutralWBSolution(
+            ok: true,
+            reason: nil,
+            temperature: finalTemp,
+            tint: finalTint,
+            beforeRgb: beforeRgb,
+            afterRgb: afterRgb,
+            clamped: abs(finalTemp) >= 100.0 || abs(finalTint) >= 100.0
+        )
     }
 
     internal func computeHistogram(from cgImage: CGImage) -> HistogramData {

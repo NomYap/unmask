@@ -1,4 +1,4 @@
-/* Unmask v0.3.4 Web Studio Controller
+/* Unmask v0.3.5 Web Studio Controller
    100% client-side GPU + on-demand Camera RAW. Zero uploads.
    Integrates window.UnmaskConverter, window.UnmaskRawDecoder, and window.UnmaskEncoders. */
 
@@ -9,7 +9,7 @@
   const R = window.UnmaskRawDecoder || null;
   const E = window.UnmaskEncoders || null;
 
-  const SAMPLE_URL = "./assets/sample-barbican.jpg?v=0.3.4";
+  const SAMPLE_URL = "./assets/sample-barbican.jpg?v=0.3.5";
   const SAMPLE_TITLE = "Barbican_Conservatory";
   const SAMPLE_FILENAME = "Barbican_Conservatory.jpg";
   const PREVIEW_MAX_DIM = 1800;
@@ -18,6 +18,7 @@
   const MAX_UNDO_HISTORY = 60;
   const META_STORAGE_KEY = "unmask.web.metadata.v1";
   const THEME_STORAGE_KEY = "unmask.web.theme.v1";
+  const ROLL_TIP_STORAGE_KEY = "unmask.web.rolltip.v1";
 
   const FALLBACK_RAW_EXTENSIONS = new Set([
     "nef", "nrw", "cr2", "cr3", "arw", "dng", "raf", "orf",
@@ -73,8 +74,25 @@
   let sliderUndoCommitTimer = null;
   let thumbRefreshTimer = null;
   let demoHintTimer = null;
+  let hudFeedbackTimer = null;
   let sizeEstimateTimer = null;
   let sizeEstimateEpoch = 0;
+
+  function loadRollTipDismissed() {
+    try {
+      return localStorage.getItem(ROLL_TIP_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function persistRollTipDismissed() {
+    try {
+      localStorage.setItem(ROLL_TIP_STORAGE_KEY, "1");
+    } catch {
+      /* ignore storage errors */
+    }
+  }
 
   const state = {
     frames: [],
@@ -82,6 +100,7 @@
     selectedIds: new Set(),
     selectionAnchorId: null,
     useRollAnalysis: false,
+    rollTipDismissed: loadRollTipDismissed(),
     rollStats: null,
     copiedSettings: null,
     undoStack: [],
@@ -90,8 +109,14 @@
     demoPendingReveal: false,
     demoHintVisible: false,
     isPickingBase: false,
+    isPickingNeutral: false,
     isCropping: false,
     isFullscreen: false,
+    zoomLevel: 0,
+    panX: 0,
+    panY: 0,
+    panDrag: null,
+    hudFeedback: "",
     cropDraft: null,
     cropAspect: "free",
     cropDrag: null,
@@ -146,14 +171,20 @@
 
   const btnUndo = $("btnUndo");
   const btnRedo = $("btnRedo");
+  const btnTrySample = $("btnTrySample");
   const btnBeforeAfter = $("btnBeforeAfter");
   const btnFlipH = $("btnFlipH");
   const btnRotateCCW = $("btnRotateCCW");
   const btnRotate = $("btnRotate");
   const btnCrop = $("btnCrop");
   const btnPickBase = $("btnPickBase");
+  const btnPickNeutral = $("btnPickNeutral");
+  const btnZoom = $("btnZoom");
+  const zoomLabel = $("zoomLabel");
   const btnReset = $("btnReset");
   const btnResetBase = $("btnResetBase");
+  const rollTip = $("rollTip");
+  const btnDismissRollTip = $("btnDismissRollTip");
 
   const cropBar = $("cropBar");
   const btnCropApply = $("btnCropApply");
@@ -848,8 +879,12 @@
   // ---------- UI Sync ----------
   function setControlsEnabled(enabled) {
     const dis = !enabled || state.isBusy;
-    for (const btn of [btnBeforeAfter, btnFlipH, btnRotateCCW, btnRotate, btnCrop, btnPickBase, btnReset, exportBtn]) {
+    for (const btn of [btnBeforeAfter, btnFlipH, btnRotateCCW, btnRotate, btnCrop, btnPickBase, btnZoom, btnReset, exportBtn]) {
       if (btn) btn.disabled = dis;
+    }
+    const frame = getActiveFrame();
+    if (btnPickNeutral) {
+      btnPickNeutral.disabled = dis || !frame || frame.recipe.conversionModel === 2;
     }
     for (const s of SLIDERS) $(s.id).disabled = dis;
     document.querySelectorAll(".mode-seg-btn").forEach((b) => { b.disabled = dis; });
@@ -992,6 +1027,135 @@
       btnClearRoll.disabled = state.isBusy;
       btnRollAnalysis.disabled = state.isBusy;
     }
+    if (rollTip) {
+      rollTip.hidden = !(count >= 2 && !state.useRollAnalysis && !state.rollTipDismissed);
+    }
+  }
+
+  function showHudFeedback(msg, durationMs = 2200) {
+    state.hudFeedback = msg || "";
+    clearTimeout(hudFeedbackTimer);
+    if (state.hudFeedback) {
+      hudFeedbackTimer = setTimeout(() => {
+        state.hudFeedback = "";
+        syncControlsFromRecipe();
+      }, durationMs);
+    }
+    syncControlsFromRecipe();
+  }
+
+  function clearHudFeedback() {
+    if (state.hudFeedback) {
+      state.hudFeedback = "";
+      clearTimeout(hudFeedbackTimer);
+    }
+  }
+
+  function getZoomScaleForLevel(level) {
+    if (level <= 0) return 1;
+    const frame = getActiveFrame();
+    const baseW = previewCanvas ? previewCanvas.offsetWidth : 0;
+    const baseH = previewCanvas ? previewCanvas.offsetHeight : 0;
+    let scale100 = 2.0;
+    if (frame && baseW > 2 && baseH > 2) {
+      const pw = frame.previewWidth || previewCanvas.width || baseW;
+      const ph = frame.previewHeight || previewCanvas.height || baseH;
+      const nativeRatio = Math.max(pw / baseW, ph / baseH);
+      scale100 = Math.min(3.0, Math.max(2.0, nativeRatio));
+    }
+    return level === 1 ? scale100 : scale100 * 2.0;
+  }
+
+  function clampPan(px, py, scale) {
+    if (!stageSurface || !previewCanvas || scale <= 1.001) return { x: 0, y: 0 };
+    const baseW = previewCanvas.offsetWidth;
+    const baseH = previewCanvas.offsetHeight;
+    const stageW = stageSurface.clientWidth;
+    const stageH = stageSurface.clientHeight;
+    if (baseW <= 0 || baseH <= 0 || stageW <= 0 || stageH <= 0) return { x: 0, y: 0 };
+    const maxX = Math.max(0, (baseW * scale - stageW) / 2);
+    const maxY = Math.max(0, (baseH * scale - stageH) / 2);
+    return {
+      x: Math.max(-maxX, Math.min(maxX, px)),
+      y: Math.max(-maxY, Math.min(maxY, py)),
+    };
+  }
+
+  function applyZoomTransform() {
+    const loaded = !!getActiveFrame();
+    const level = loaded && !state.isCropping ? state.zoomLevel : 0;
+    const isPickingAny = loaded && (state.isPickingBase || state.isPickingNeutral);
+    if (level <= 0) {
+      state.panX = 0;
+      state.panY = 0;
+      state.panDrag = null;
+      previewCanvas.style.transform = "";
+      previewCanvas.classList.remove("is-zoomed", "is-panning");
+    } else {
+      const scale = getZoomScaleForLevel(level);
+      const clamped = clampPan(state.panX, state.panY, scale);
+      state.panX = clamped.x;
+      state.panY = clamped.y;
+      previewCanvas.style.transform = `translate(${state.panX.toFixed(1)}px, ${state.panY.toFixed(1)}px) scale(${scale.toFixed(4)})`;
+      previewCanvas.classList.toggle("is-zoomed", !isPickingAny);
+      if (isPickingAny) previewCanvas.classList.remove("is-panning");
+    }
+    if (btnZoom) {
+      const label = level === 1 ? "100%" : (level === 2 ? "200%" : "Fit");
+      if (zoomLabel) zoomLabel.textContent = label;
+      btnZoom.classList.toggle("btn-active", level > 0);
+      btnZoom.setAttribute("aria-pressed", String(level > 0));
+      btnZoom.setAttribute("aria-label", `Zoom preview (currently ${label})`);
+    }
+  }
+
+  function resetZoom(shouldSync = true) {
+    state.zoomLevel = 0;
+    state.panX = 0;
+    state.panY = 0;
+    state.panDrag = null;
+    if (shouldSync) {
+      applyZoomTransform();
+    } else {
+      previewCanvas.style.transform = "";
+      previewCanvas.classList.remove("is-zoomed", "is-panning");
+    }
+  }
+
+  function setZoomLevel(nextLevel, focusClientPt) {
+    const frame = getActiveFrame();
+    if (!frame || state.isBusy || state.isCropping) return;
+    const target = ((nextLevel % 3) + 3) % 3;
+    if (target === 0) {
+      resetZoom(true);
+      announce("Zoom reset to Fit.");
+      return;
+    }
+    const prevScale = getZoomScaleForLevel(state.zoomLevel);
+    const nextScale = getZoomScaleForLevel(target);
+    if (focusClientPt && previewCanvas) {
+      const rect = previewCanvas.getBoundingClientRect();
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      const dx = (focusClientPt.x - cx) / Math.max(prevScale, 1e-4);
+      const dy = (focusClientPt.y - cy) / Math.max(prevScale, 1e-4);
+      state.panX = -dx * (nextScale - 1);
+      state.panY = -dy * (nextScale - 1);
+    } else if (state.zoomLevel > 0) {
+      const ratio = nextScale / Math.max(prevScale, 1e-4);
+      state.panX *= ratio;
+      state.panY *= ratio;
+    } else {
+      state.panX = 0;
+      state.panY = 0;
+    }
+    state.zoomLevel = target;
+    applyZoomTransform();
+    announce(target === 1 ? "Zoomed to 100%." : "Zoomed to 200%.");
+  }
+
+  function cycleZoom() {
+    setZoomLevel((state.zoomLevel + 1) % 3);
   }
 
   function syncControlsFromRecipe() {
@@ -1002,8 +1166,14 @@
     if (studioShell) {
       studioShell.classList.toggle("has-frame", state.frames.length > 0);
     }
+    if (btnTrySample) {
+      btnTrySample.hidden = state.frames.length === 0;
+    }
     if (btnNoticeSample && state.frames.length > 0) {
       btnNoticeSample.hidden = true;
+    }
+    if (loaded && recipe.conversionModel === 2 && state.isPickingNeutral) {
+      state.isPickingNeutral = false;
     }
 
     emptyState.classList.toggle("hidden", loaded);
@@ -1084,10 +1254,16 @@
       cropOverlay.hidden = !(loaded && state.isCropping);
     }
 
-    const isPicking = loaded && state.isPickingBase;
-    btnPickBase.classList.toggle("btn-active-amber", isPicking);
-    btnPickBase.setAttribute("aria-pressed", String(isPicking));
-    previewCanvas.classList.toggle("picking", isPicking);
+    const isPickingBase = loaded && state.isPickingBase;
+    const isPickingNeutral = loaded && state.isPickingNeutral && recipe.conversionModel !== 2;
+    const isPickingAny = isPickingBase || isPickingNeutral;
+    btnPickBase.classList.toggle("btn-active-amber", isPickingBase);
+    btnPickBase.setAttribute("aria-pressed", String(isPickingBase));
+    if (btnPickNeutral) {
+      btnPickNeutral.classList.toggle("btn-active-amber", isPickingNeutral);
+      btnPickNeutral.setAttribute("aria-pressed", String(isPickingNeutral));
+    }
+    previewCanvas.classList.toggle("picking", isPickingAny);
     btnResetBase.hidden = !(loaded && recipe.hasCustomFilmBase);
 
     if (stateBadge) {
@@ -1114,9 +1290,16 @@
         const draftDims = getOutputDimsForFrame(frame, Object.assign({}, recipe, { crop: state.cropDraft }));
         hudPill.textContent = `Crop · ${draftDims.width} × ${draftDims.height} px · Enter to apply · Esc to cancel`;
         hudPill.classList.add("visible", "amber");
-      } else if (state.isPickingBase) {
+      } else if (isPickingBase) {
         hudPill.textContent = "Click the blank film border (the unexposed edge) · Esc to cancel";
         hudPill.classList.add("visible", "amber");
+      } else if (isPickingNeutral) {
+        hudPill.textContent = "Click a white or grey surface to balance colour (Esc to cancel)";
+        hudPill.classList.add("visible", "amber");
+      } else if (state.hudFeedback) {
+        hudPill.textContent = state.hudFeedback;
+        hudPill.classList.add("visible");
+        hudPill.classList.remove("amber");
       } else {
         hudPill.classList.remove("visible", "amber");
       }
@@ -1128,6 +1311,7 @@
     updateBaseSwatch();
     updateExportUI();
     updateMetadataBadge();
+    applyZoomTransform();
     if (loaded && state.isCropping) {
       syncCropOverlayGeometry();
     }
@@ -1535,13 +1719,16 @@
     const frame = getActiveFrame();
     if (!frame || state.isBusy) return;
     flushPendingSliderUndo();
+    clearHudFeedback();
+    resetZoom(false);
     state.isPickingBase = false;
+    state.isPickingNeutral = false;
     state.showingBefore = false;
     state.demoPendingReveal = false;
     state.demoHintVisible = false;
     state.isCropping = true;
     state.cropAspect = "free";
-    state.cropDraft = cloneCrop(frame.recipe.crop) || { x: 0, y: 0, w: 1, h: 1 };
+    state.cropDraft = cloneCrop(frame.recipe.crop) || { x: 0.035, y: 0.035, w: 0.93, h: 0.93 };
     updateCropAspectButtons();
     syncControlsFromRecipe();
     scheduleRender();
@@ -1700,6 +1887,8 @@
     const frame = getFrameById(frameId);
     if (!frame) return;
     flushPendingSliderUndo();
+    clearHudFeedback();
+    resetZoom(false);
     state.activeId = frame.id;
     state.showingBefore = false;
     state.demoPendingReveal = false;
@@ -1714,6 +1903,7 @@
       state.selectedIds.add(frame.id);
     }
     state.isPickingBase = false;
+    state.isPickingNeutral = false;
     renderFilmstrip();
     syncControlsFromRecipe();
     ensureFramePreviewLoaded(frame);
@@ -1808,7 +1998,10 @@
       state.demoPendingReveal = false;
       state.demoHintVisible = false;
       state.isPickingBase = false;
+      state.isPickingNeutral = false;
       state.isCropping = false;
+      clearHudFeedback();
+      resetZoom(false);
       state.cropDraft = null;
       state.cropDrag = null;
       state.sizeSamples.clear();
@@ -1849,9 +2042,13 @@
     state.showingBefore = false;
     state.demoPendingReveal = false;
     state.demoHintVisible = false;
+    state.isPickingBase = false;
+    state.isPickingNeutral = false;
     state.isCropping = false;
     state.cropDraft = null;
     state.cropDrag = null;
+    clearHudFeedback();
+    resetZoom(false);
     if (state.frames.length > 0) {
       removeFramesByIds(state.frames.map((f) => f.id));
     } else {
@@ -2726,6 +2923,8 @@
     }
     if (state.isCropping) {
       requestAnimationFrame(() => syncCropOverlayGeometry());
+    } else if (state.zoomLevel > 0) {
+      requestAnimationFrame(() => applyZoomTransform());
     }
   }
 
@@ -2894,20 +3093,46 @@
   if (typeof ResizeObserver === "function" && stageSurface) {
     const ro = new ResizeObserver(() => {
       if (state.isCropping) syncCropOverlayGeometry();
+      else if (state.zoomLevel > 0) applyZoomTransform();
     });
     ro.observe(stageSurface);
     ro.observe(previewCanvas);
   }
   window.addEventListener("resize", () => {
     if (state.isCropping) syncCropOverlayGeometry();
+    else if (state.zoomLevel > 0) applyZoomTransform();
   });
+
+  if (btnZoom) {
+    btnZoom.addEventListener("click", cycleZoom);
+  }
+
+  function togglePickNeutral() {
+    const frame = getActiveFrame();
+    if (!frame || state.isBusy || frame.recipe.conversionModel === 2) return;
+    if (state.isCropping) cancelCropMode();
+    clearHudFeedback();
+    state.showingBefore = false;
+    state.demoPendingReveal = false;
+    state.demoHintVisible = false;
+    state.isPickingBase = false;
+    state.isPickingNeutral = !state.isPickingNeutral;
+    syncControlsFromRecipe();
+    scheduleRender();
+  }
+
+  if (btnPickNeutral) {
+    btnPickNeutral.addEventListener("click", togglePickNeutral);
+  }
 
   btnPickBase.addEventListener("click", () => {
     if (!getActiveFrame() || state.isBusy) return;
     if (state.isCropping) cancelCropMode();
+    clearHudFeedback();
     state.showingBefore = false;
     state.demoPendingReveal = false;
     state.demoHintVisible = false;
+    state.isPickingNeutral = false;
     state.isPickingBase = !state.isPickingBase;
     syncControlsFromRecipe();
     scheduleRender();
@@ -2917,6 +3142,7 @@
     const frame = getActiveFrame();
     if (!frame || state.isBusy) return;
     state.isPickingBase = false;
+    state.isPickingNeutral = false;
     hideNotice();
     applyRecipeMutation(frame, (f) => {
       f.recipe.hasCustomFilmBase = false;
@@ -2928,6 +3154,7 @@
     const frame = getActiveFrame();
     if (!frame || state.isBusy) return;
     state.isPickingBase = false;
+    state.isPickingNeutral = false;
     const defaults = C.defaultRecipe();
     applyRecipeMutation(frame, (f) => {
       for (const s of SLIDERS) {
@@ -2939,11 +3166,23 @@
   btnRollAnalysis.addEventListener("click", () => {
     if (state.frames.length < 2 || state.isBusy) return;
     state.useRollAnalysis = !state.useRollAnalysis;
+    if (state.useRollAnalysis) {
+      state.rollTipDismissed = true;
+      persistRollTipDismissed();
+    }
     recomputeRollStats();
     syncControlsFromRecipe();
     scheduleRender();
     refreshAllThumbnails();
   });
+
+  if (btnDismissRollTip) {
+    btnDismissRollTip.addEventListener("click", () => {
+      state.rollTipDismissed = true;
+      persistRollTipDismissed();
+      updateRollBarUI();
+    });
+  }
 
   btnCopySettings.addEventListener("click", copySettings);
   btnPasteSettings.addEventListener("click", pasteSettings);
@@ -2951,13 +3190,101 @@
   btnRemoveFrame.addEventListener("click", () => removeFramesByIds(Array.from(state.selectedIds)));
   btnClearRoll.addEventListener("click", clearAllFrames);
 
+  // Click-drag panning & double-click loupe on previewCanvas
+  previewCanvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    if (state.zoomLevel <= 0 || state.isCropping || state.isPickingBase || state.isPickingNeutral) return;
+    if (!getActiveFrame() || state.isBusy) return;
+    e.preventDefault();
+    state.panDrag = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startPanX: state.panX,
+      startPanY: state.panY,
+    };
+    previewCanvas.classList.add("is-panning");
+    try { previewCanvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  });
+
+  previewCanvas.addEventListener("pointermove", (e) => {
+    if (!state.panDrag || e.pointerId !== state.panDrag.pointerId) return;
+    const dx = e.clientX - state.panDrag.startX;
+    const dy = e.clientY - state.panDrag.startY;
+    const scale = getZoomScaleForLevel(state.zoomLevel);
+    const clamped = clampPan(state.panDrag.startPanX + dx, state.panDrag.startPanY + dy, scale);
+    state.panX = clamped.x;
+    state.panY = clamped.y;
+    previewCanvas.style.transform = `translate(${state.panX.toFixed(1)}px, ${state.panY.toFixed(1)}px) scale(${scale.toFixed(4)})`;
+  });
+
+  const endPanDrag = (e) => {
+    if (!state.panDrag || e.pointerId !== state.panDrag.pointerId) return;
+    try { previewCanvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    state.panDrag = null;
+    previewCanvas.classList.remove("is-panning");
+  };
+  previewCanvas.addEventListener("pointerup", endPanDrag);
+  previewCanvas.addEventListener("pointercancel", endPanDrag);
+
+  previewCanvas.addEventListener("dblclick", (e) => {
+    if (!getActiveFrame() || state.isBusy || state.isCropping || state.isPickingBase || state.isPickingNeutral) return;
+    e.preventDefault();
+    if (state.zoomLevel > 0) {
+      resetZoom(true);
+      announce("Zoom reset to Fit.");
+    } else {
+      setZoomLevel(1, { x: e.clientX, y: e.clientY });
+    }
+  });
+
   previewCanvas.addEventListener("click", (e) => {
     const frame = getActiveFrame();
-    if (!frame || !frame.previewPixels || !state.isPickingBase || state.isBusy) return;
+    if (!frame || !frame.previewPixels || state.isBusy) return;
+    if (!state.isPickingBase && !state.isPickingNeutral) return;
     const rect = previewCanvas.getBoundingClientRect();
     const u = (e.clientX - rect.left) / Math.max(rect.width, 1);
     const v = (e.clientY - rect.top) / Math.max(rect.height, 1);
     const src = C.sourceCoordinates(u, v, frame.recipe);
+
+    if (state.isPickingNeutral) {
+      state.isPickingNeutral = false;
+      const sample = typeof C.sampleSourcePatchMedian === "function"
+        ? C.sampleSourcePatchMedian(frame.previewPixels, frame.previewWidth, frame.previewHeight, src.u, src.v, 4)
+        : C.sampleFilmBase(frame.previewPixels, frame.previewWidth, frame.previewHeight, src.u, src.v);
+      const activeStats = effectiveStatsFor(frame);
+      const res = typeof C.solveNeutralWhiteBalance === "function"
+        ? C.solveNeutralWhiteBalance(sample, activeStats, frame.recipe)
+        : { ok: false, reason: "unavailable" };
+
+      if (!res || !res.ok) {
+        syncControlsFromRecipe();
+        if (res && res.reason === "too-dark") {
+          showNotice("<strong>That spot is too dark to balance.</strong> Click a grey or white surface.");
+          announce("That spot is too dark to balance. Click a grey or white surface.");
+        } else if (res && res.reason === "too-bright") {
+          showNotice("<strong>That spot is too bright to balance.</strong> Click a mid-grey or shaded white surface.");
+          announce("That spot is too bright to balance. Click a mid-grey or shaded white surface.");
+        } else if (res && res.reason === "bw-mode") {
+          showNotice("<strong>Neutral white balance isn’t used in B&amp;W mode.</strong> Switch to Colour or Soft first.");
+          announce("Neutral white balance isn't used in black and white mode.");
+        } else {
+          showNotice("<strong>Couldn’t balance from that spot.</strong> Click a neutral white or grey surface.");
+          announce("Couldn't balance from that spot. Click a neutral white or grey surface.");
+        }
+        return;
+      }
+
+      hideNotice();
+      applyRecipeMutation(frame, (f) => {
+        f.recipe.temperature = res.temperature;
+        f.recipe.tint = res.tint;
+      });
+      showHudFeedback("White balance matched");
+      announce("White balance matched.");
+      return;
+    }
+
     const sampled = C.sampleFilmBase(frame.previewPixels, frame.previewWidth, frame.previewHeight, src.u, src.v);
     const [linR, linG, linB] = sampled;
     const isDeadHolder = Math.max(linR, linG, linB) < 0.02;
@@ -2990,6 +3317,9 @@
       const frame = getActiveFrame();
       if (!frame || state.isBusy) return;
       const mode = Number(btn.dataset.mode);
+      if (mode === 2 && state.isPickingNeutral) {
+        state.isPickingNeutral = false;
+      }
       applyRecipeMutation(frame, (f) => { f.recipe.conversionModel = mode; });
     });
   });
@@ -3226,11 +3556,29 @@
     } else if (key === "h" && !mod && !e.altKey && !e.shiftKey && getActiveFrame() && !state.isBusy && !isInteractiveControl) {
       e.preventDefault();
       flipActiveFrameHorizontal();
+    } else if (key === "z" && !mod && !e.altKey && !e.shiftKey && getActiveFrame() && !state.isBusy && !state.isCropping && !isInteractiveControl) {
+      e.preventDefault();
+      cycleZoom();
+    } else if (e.key === "0" && !mod && !e.altKey && !e.shiftKey && getActiveFrame() && !state.isBusy && !state.isCropping && !isInteractiveControl) {
+      if (state.zoomLevel !== 0) {
+        e.preventDefault();
+        resetZoom(true);
+        announce("Zoom reset to Fit.");
+      }
+    } else if (key === "w" && !mod && !e.altKey && !e.shiftKey && getActiveFrame() && !state.isBusy && !isInteractiveControl) {
+      const activeFrame = getActiveFrame();
+      if (activeFrame && activeFrame.recipe.conversionModel !== 2) {
+        e.preventDefault();
+        togglePickNeutral();
+      }
     } else if (key === "f" && !mod && !e.altKey && !e.shiftKey && !isInteractiveControl) {
       e.preventDefault();
       toggleFullscreen();
     } else if (e.key === "Escape" && state.isPickingBase) {
       state.isPickingBase = false;
+      syncControlsFromRecipe();
+    } else if (e.key === "Escape" && state.isPickingNeutral) {
+      state.isPickingNeutral = false;
       syncControlsFromRecipe();
     } else if (e.key === "Escape" && (state.isFullscreen || isNativeFullscreen())) {
       e.preventDefault();

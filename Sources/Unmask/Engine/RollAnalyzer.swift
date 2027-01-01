@@ -531,6 +531,51 @@ public enum RollAnalyzer {
         )
     }
 
+    /// Samples a `(2*radius+1) x (2*radius+1)` patch (default `9x9`) around normalized source coordinates `(u, v)`
+    /// and returns per-channel median linear sRGB (grain- and dust-resistant for 1-click neutral white balance).
+    public static func sampleSourcePatchMedian(
+        width: Int,
+        height: Int,
+        pixelsSRGBA: [Float],
+        normalizedU: Double,
+        normalizedV: Double,
+        radius: Int = 4
+    ) -> SIMD3<Float>? {
+        guard width >= 1, height >= 1, pixelsSRGBA.count >= width * height * 4,
+              normalizedU.isFinite, normalizedV.isFinite else {
+            return nil
+        }
+        let rad = min(max(radius, 0), 16)
+        let u = min(max(normalizedU, 0.0), 1.0)
+        let v = min(max(normalizedV, 0.0), 1.0)
+        let cx = min(max(Int(floor(u * Double(width))), 0), width - 1)
+        let cy = min(max(Int(floor(v * Double(height))), 0), height - 1)
+        let cap = (2 * rad + 1) * (2 * rad + 1)
+        var rs: [Float] = []
+        var gs: [Float] = []
+        var bs: [Float] = []
+        rs.reserveCapacity(cap)
+        gs.reserveCapacity(cap)
+        bs.reserveCapacity(cap)
+
+        for dy in -rad...rad {
+            let y = min(max(cy + dy, 0), height - 1)
+            let rowOff = y * width
+            for dx in -rad...rad {
+                let x = min(max(cx + dx, 0), width - 1)
+                let idx = (rowOff + x) * 4
+                rs.append(srgbToLin(pixelsSRGBA[idx]))
+                gs.append(srgbToLin(pixelsSRGBA[idx + 1]))
+                bs.append(srgbToLin(pixelsSRGBA[idx + 2]))
+            }
+        }
+        return SIMD3<Float>(
+            percentile(rs, 50.0),
+            percentile(gs, 50.0),
+            percentile(bs, 50.0)
+        )
+    }
+
     /// Direct Swift port of `fit_exponents(neg_lin, ref_lin, base)` using quantile alignment + 4-iteration 2-sigma outlier rejection
     public static func fitExponentsFromReference(
         negWidth: Int,

@@ -398,14 +398,15 @@ public struct MainWorkspaceView: View {
     }
 
     private func previewImage(_ nsImage: NSImage, size: CGSize) -> some View {
-        Image(nsImage: nsImage)
+        let isPickingAny = (viewModel.isPickingFilmBase || viewModel.isPickingNeutral) && !viewModel.isCropping
+        return Image(nsImage: nsImage)
             .resizable()
             .interpolation(.high)
             .frame(width: size.width, height: size.height)
             .shadow(color: .black.opacity(0.65), radius: 16, x: 0, y: 6)
             .overlay(
                 RoundedRectangle(cornerRadius: 1)
-                    .stroke(viewModel.isPickingFilmBase ? Color.orange : Color.clear, lineWidth: 2)
+                    .stroke(isPickingAny ? Color.orange : Color.clear, lineWidth: 2)
             )
             .overlay {
                 if viewModel.isCropping {
@@ -413,22 +414,34 @@ public struct MainWorkspaceView: View {
                 }
             }
             .onTapGesture(coordinateSpace: .local) { location in
-                guard viewModel.isPickingFilmBase, !viewModel.isCropping else { return }
+                guard !viewModel.isCropping else { return }
                 let u = min(max(location.x / max(1.0, size.width), 0.0), 1.0)
                 let v = min(max(location.y / max(1.0, size.height), 0.0), 1.0)
-                NSCursor.arrow.set()
-                viewModel.sampleFilmBaseAtNormalizedPoint(u: u, v: v)
+                if viewModel.isPickingFilmBase {
+                    NSCursor.arrow.set()
+                    viewModel.sampleFilmBaseAtNormalizedPoint(u: u, v: v)
+                } else if viewModel.isPickingNeutral {
+                    NSCursor.arrow.set()
+                    viewModel.sampleNeutralWhiteBalanceAtNormalizedPoint(u: u, v: v)
+                }
             }
             .onHover { hovering in
                 viewModel.isHoveringPreview = hovering
-                if hovering && viewModel.isPickingFilmBase && !viewModel.isCropping {
+                if hovering && (viewModel.isPickingFilmBase || viewModel.isPickingNeutral) && !viewModel.isCropping {
                     NSCursor.crosshair.set()
                 } else {
                     NSCursor.arrow.set()
                 }
             }
             .onChange(of: viewModel.isPickingFilmBase) { _, picking in
-                if picking && viewModel.isHoveringPreview && !viewModel.isCropping {
+                if (picking || viewModel.isPickingNeutral) && viewModel.isHoveringPreview && !viewModel.isCropping {
+                    NSCursor.crosshair.set()
+                } else {
+                    NSCursor.arrow.set()
+                }
+            }
+            .onChange(of: viewModel.isPickingNeutral) { _, picking in
+                if (picking || viewModel.isPickingFilmBase) && viewModel.isHoveringPreview && !viewModel.isCropping {
                     NSCursor.crosshair.set()
                 } else {
                     NSCursor.arrow.set()
@@ -573,7 +586,17 @@ public struct MainWorkspaceView: View {
         VStack {
             HStack(alignment: .top) {
                 if viewModel.isPickingFilmBase {
-                    Label("Click the unexposed film border (rebate) to sample the base • Esc to cancel", systemImage: "eyedropper.halffull")
+                    Label("Click the unexposed film border (rebate) to sample the base · Esc to cancel", systemImage: "eyedropper.halffull")
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.orange)
+                        .foregroundColor(.black)
+                        .cornerRadius(6)
+                        .shadow(radius: 6)
+                        .allowsHitTesting(false)
+                } else if viewModel.isPickingNeutral {
+                    Label("Click a white or grey surface to balance colour · Esc to cancel", systemImage: "eyedropper")
                         .font(.system(size: 12, weight: .semibold))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
@@ -941,8 +964,34 @@ public struct MainWorkspaceView: View {
 
     private func colorSection(_ item: FilmItem) -> some View {
         let id = item.id
+        let isBW = (item.recipe.conversionModel == .blackAndWhite)
         return GroupBox(label: sectionHeader("COLOR BALANCE", icon: "paintpalette.fill")) {
             VStack(spacing: 12) {
+                HStack {
+                    Button(action: { viewModel.togglePickNeutral() }) {
+                        Label(
+                            viewModel.isPickingNeutral ? "Click Neutral…" : "Pick Neutral",
+                            systemImage: "eyedropper"
+                        )
+                        .font(.system(size: 11, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(viewModel.isPickingNeutral ? .orange : .secondary)
+                    .disabled(isBW)
+                    .help("Click a white or grey surface in the photo to balance colour (W)")
+
+                    Spacer()
+
+                    if viewModel.isPickingNeutral {
+                        Button("Cancel") {
+                            viewModel.isPickingNeutral = false
+                        }
+                        .buttonStyle(.link)
+                        .font(.system(size: 10))
+                    }
+                }
+
                 colorGradientSlider(
                     label: "Warmth",
                     leftColor: .blue,

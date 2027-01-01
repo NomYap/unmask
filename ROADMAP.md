@@ -10,7 +10,6 @@ Unmask aims to stay fast, calm, and focused on turning film scans into honest po
 
 ## Browser Darkroom
 
-- **100% Focus Loupe (`Z`):** Quick `Fit / 100% / 200%` zoom with smooth drag panning for checking grain and critical focus in the browser.
 - **Highlight & Shadow Clipping Overlay (`J`):** On-demand clipping mask to spot blown specular highlights and crushed blacks at a glance.
 
 ## Scanning Workflow

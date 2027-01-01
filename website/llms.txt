@@ -1,11 +1,11 @@
-# Unmask (v0.3.4)
+# Unmask (v0.3.5)
 
 > Turn film negatives into positives, right in your browser. Free, open-source, and 100% local. Converts camera-scanned C-41 colour and black-and-white negatives (RAW, TIFF, or JPEG) for single photos or a whole roll on Windows, Linux, and macOS, plus an optional native Apple Silicon macOS app for faster bulk roll workflows.
 
 - Website: https://unmaskfilm.com/
 - Source Code: https://github.com/NomYap/unmask
 - macOS Releases (Apple Silicon · macOS 14+): https://github.com/NomYap/unmask/releases/latest
-- Current Version: 0.3.4
+- Current Version: 0.3.5
 - License: GNU General Public License v3.0 (GPLv3) (https://github.com/NomYap/unmask/blob/main/LICENSE)
 - Third-Party Open-Source Notices (LibRaw LGPL-2.1/CDDL-1.0 & libraw-wasm MIT): https://unmaskfilm.com/wasm/THIRD_PARTY_LICENSES.txt
 - Optional Support: https://buymeacoffee.com/paymon
@@ -17,7 +17,7 @@ Unmask turns camera-scanned 35mm and medium-format colour and black-and-white fi
 - **Try it Instantly**: Clicking **Try Sample** opens a real 35mm C-41 scan of the Barbican Conservatory (`Barbican_Conservatory`) starting on the original orange negative with a one-click **Convert to Positive →** reveal so visitors can watch the inversion happen live.
 - **Colour Science**: Camera-agnostic linear-light inversion in Rec.2020 with automatic film-holder and backlight exclusion, automatic neutral Silver B&W negative detection (plus tinted-base silver B&W support in Black & White mode), and smooth highlight/shadow rolloff.
 - **Modes**: `Colour` (natural darkroom colour look with balanced blacks and smooth highlights), `Soft` (luminous matte look with gentler contrast and extra highlight latitude for harsh sun or further editing), and `B&W` (silver-gelatin black-and-white print look with rich blacks for both B&W film and colour negatives).
-- **Darkroom Tools**: Automatic Light / Dark mode matching your OS theme plus a manual theme toggle, Fullscreen darkroom mode (`F`, `Esc` exits), icon-only non-destructive **Crop** (`C`, with Free / `3:2` / `4:5` / `1:1` / Original aspect ratios and **Apply to Roll** across multi-frame rolls), Flip Horizontal (`H`), Rotate CCW/CW (`⌘[` / `⌘]`), `Pick Base` eyedropper (guards against clicking black film holders or bright backlight holes), viewport-only `Before / After` (`\`) comparison that never affects exports, and a border-aware live RGB histogram.
+- **Darkroom Tools**: Automatic Light / Dark mode matching your OS theme plus a manual theme toggle, Fullscreen darkroom mode (`F`, `Esc` exits), 100% / 200% Focus Loupe (`Z`, `0` to Fit, click-drag pan), 1-click **Pick Neutral** white balance eyedropper (`W`), icon-only non-destructive **Crop** (`C`, with smart 3.5% border inset, Free / `3:2` / `4:5` / `1:1` / Original aspect ratios, and **Apply to Roll** across multi-frame rolls), Flip Horizontal (`H`), Rotate CCW/CW (`⌘[` / `⌘]`), `Pick Base` eyedropper (guards against clicking black film holders or bright backlight holes), viewport-only `Before / After` (`\`) comparison that never affects exports, and a border-aware live RGB histogram.
 - **Private by Design**: Picking a file on unmaskfilm.com opens it directly inside your browser like a desktop app (turn off Wi-Fi and it still works). Zero cloud uploads, zero telemetry, zero third-party requests (self-hosted fonts).
 
 ## Platforms

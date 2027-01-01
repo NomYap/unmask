@@ -105,7 +105,7 @@
     --surface: #18181C;
     --surface-hover: #222228;
     --control-bg: #222228;
-    --masthead-bg: rgba(17, 17, 19, 0.96);
+    --masthead-bg: rgba(17, 17, 19, 0.97);
     --ink: #F2EFE9;
     --ink-hover: #E0DBD1;
     --muted: #ABA69E;
@@ -141,7 +141,7 @@
   --surface: #18181C;
   --surface-hover: #222228;
   --control-bg: #222228;
-  --masthead-bg: rgba(17, 17, 19, 0.96);
+  --masthead-bg: rgba(17, 17, 19, 0.97);
   --ink: #F2EFE9;
   --ink-hover: #E0DBD1;
   --muted: #ABA69E;
@@ -284,8 +284,8 @@ kbd {
   z-index: 30;
   padding: 13px 0;
   background: var(--masthead-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--border);
 }
 
@@ -684,6 +684,17 @@ kbd {
   padding: 0;
 }
 
+.tbtn-zoom {
+  padding: 0 9px;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tbtn-zoom span {
+  min-width: 2.3em;
+  text-align: center;
+}
+
 .tbtn.btn-active {
   background: var(--teal-soft);
   border-color: var(--teal);
@@ -942,6 +953,47 @@ body.studio-fullscreen-lock {
   padding-left: 4px;
 }
 
+.roll-tip {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--teal-soft);
+  border: 1px solid var(--teal-border);
+  color: var(--ink);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.roll-tip[hidden] {
+  display: none;
+}
+
+.roll-tip-close {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.05rem;
+  line-height: 1;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.roll-tip-close:hover {
+  color: var(--ink);
+}
+
 /* Inline Progress Banner (WASM load, roll decode, batch export) */
 .progress-banner {
   display: flex;
@@ -1189,10 +1241,21 @@ body.studio-fullscreen-lock {
   height: auto;
   border-radius: 4px;
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+  transform-origin: center center;
 }
 
 .preview-canvas.visible {
   display: block;
+}
+
+.preview-canvas.is-zoomed {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.preview-canvas.is-panning {
+  cursor: grabbing;
 }
 
 .preview-canvas.picking {
@@ -2017,6 +2080,18 @@ details[open] > summary .drawer-chevron {
 
 .tune-panel[hidden] {
   display: none;
+}
+
+.colour-tools-row {
+  display: flex;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.colour-eyedropper-btn {
+  width: 100%;
+  justify-content: center;
+  height: 30px;
 }
 
 .tune-hint {

@@ -420,6 +420,147 @@
     ];
   }
 
+  // Sample a (2*radius+1)x(2*radius+1) patch in source normalized coords [0,1]^2 and return
+  // per-channel median linear sRGB [r, g, b] (grain- and dust-resistant for neutral WB clicks).
+  function sampleSourcePatchMedian(pixelsSRGBA, width, height, normX, normY, radius = 4) {
+    if (!pixelsSRGBA || width < 1 || height < 1 || !Number.isFinite(normX) || !Number.isFinite(normY)) {
+      return null;
+    }
+    const rad = Math.min(Math.max(Math.round(Number.isFinite(radius) ? radius : 4), 0), 16);
+    const cx = Math.min(Math.max(Math.floor(Math.min(Math.max(normX, 0), 1) * width), 0), width - 1);
+    const cy = Math.min(Math.max(Math.floor(Math.min(Math.max(normY, 0), 1) * height), 0), height - 1);
+    const rs = [], gs = [], bs = [];
+    for (let dy = -rad; dy <= rad; dy++) {
+      const y = Math.min(Math.max(cy + dy, 0), height - 1);
+      const rowOff = y * width;
+      for (let dx = -rad; dx <= rad; dx++) {
+        const x = Math.min(Math.max(cx + dx, 0), width - 1);
+        const idx = (rowOff + x) * 4;
+        rs.push(srgbToLin(pixelsSRGBA[idx]));
+        gs.push(srgbToLin(pixelsSRGBA[idx + 1]));
+        bs.push(srgbToLin(pixelsSRGBA[idx + 2]));
+      }
+    }
+    return [percentile(rs, 50.0), percentile(gs, 50.0), percentile(bs, 50.0)];
+  }
+
+  // 1-Click Neutral White Balance solver: finds integer (temperature, tint) in [-100, 100]^2
+  // that renders the sampled negative patch neutral through the exact 1x1 CPU pipeline.
+  function solveNeutralWhiteBalance(sampleRgbLin, stats, recipe, options) {
+    if (!sampleRgbLin || sampleRgbLin.length < 3 ||
+        !Number.isFinite(sampleRgbLin[0]) || !Number.isFinite(sampleRgbLin[1]) || !Number.isFinite(sampleRgbLin[2])) {
+      return { ok: false, reason: "invalid-sample" };
+    }
+    if (!stats) {
+      return { ok: false, reason: "invalid-stats" };
+    }
+    const baseRec = Object.assign(defaultRecipe(), recipe || {});
+    if ((baseRec.conversionModel | 0) === 2) {
+      return { ok: false, reason: "bw-mode" };
+    }
+
+    const px1 = new Float32Array([
+      linToExtendedSrgb(sampleRgbLin[0]),
+      linToExtendedSrgb(sampleRgbLin[1]),
+      linToExtendedSrgb(sampleRgbLin[2]),
+      1.0,
+    ]);
+    const out1 = new Uint16Array(4);
+    const evalRec = Object.assign({}, baseRec, {
+      isConverted: true,
+      sharpness: 0.0,
+      flipHorizontal: false,
+      rotationQuarterTurns: 0,
+      crop: null,
+    });
+
+    const u = buildUniforms(evalRec, stats, options);
+    function evalOne(tempVal, tintVal) {
+      u.color[1] = finiteClamp(tempVal / 100.0, 0.0, -2.0, 2.0);
+      u.color[2] = finiteClamp(tintVal / 100.0, 0.0, -2.0, 2.0);
+      renderPixelsCPUCore(px1, 1, 1, u, out1, 65535, 3);
+      return [out1[0] / 65535.0, out1[1] / 65535.0, out1[2] / 65535.0];
+    }
+
+    const startTemp = Math.round(finiteClamp(baseRec.temperature, 0.0, -100.0, 100.0));
+    const startTint = Math.round(finiteClamp(baseRec.tint, 0.0, -100.0, 100.0));
+    const beforeRgb = evalOne(startTemp, startTint);
+
+    if (Math.max(beforeRgb[0], beforeRgb[1], beforeRgb[2]) < 0.04) {
+      return { ok: false, reason: "too-dark", beforeRgb };
+    }
+    if (Math.min(beforeRgb[0], beforeRgb[1], beforeRgb[2]) > 0.96) {
+      return { ok: false, reason: "too-bright", beforeRgb };
+    }
+
+    function evalLoss(tempVal, tintVal) {
+      const rgb = evalOne(tempVal, tintVal);
+      const dr = rgb[0] - rgb[1];
+      const db = rgb[2] - rgb[1];
+      const tN = tempVal / 100.0;
+      const nN = tintVal / 100.0;
+      return {
+        err: dr * dr + db * db + 1e-6 * (tN * tN + nN * nN),
+        rgb,
+      };
+    }
+
+    const STEPS = [32, 16, 8, 4, 2, 1];
+    const DIRS = [
+      [-1, -1], [0, -1], [1, -1],
+      [-1,  0],          [1,  0],
+      [-1,  1], [0,  1], [1,  1],
+    ];
+
+    function descendFrom(seedTemp, seedTint) {
+      let curT = seedTemp;
+      let curN = seedTint;
+      let cur = evalLoss(curT, curN);
+      for (let si = 0; si < STEPS.length; si++) {
+        const step = STEPS[si];
+        for (let iter = 0; iter < 6; iter++) {
+          let bestT = curT;
+          let bestN = curN;
+          let best = cur;
+          for (let di = 0; di < DIRS.length; di++) {
+            const nt = Math.min(Math.max(curT + DIRS[di][0] * step, -100), 100);
+            const nn = Math.min(Math.max(curN + DIRS[di][1] * step, -100), 100);
+            if (nt === curT && nn === curN) continue;
+            const cand = evalLoss(nt, nn);
+            if (cand.err < best.err) {
+              bestT = nt;
+              bestN = nn;
+              best = cand;
+            }
+          }
+          if (bestT === curT && bestN === curN) break;
+          curT = bestT;
+          curN = bestN;
+          cur = best;
+        }
+      }
+      return { temp: curT, tint: curN, err: cur.err, rgb: cur.rgb };
+    }
+
+    let bestSol = descendFrom(startTemp, startTint);
+    if (startTemp !== 0 || startTint !== 0) {
+      const zeroSol = descendFrom(0, 0);
+      if (zeroSol.err < bestSol.err) bestSol = zeroSol;
+    }
+
+    const finalTemp = Math.round(bestSol.temp);
+    const finalTint = Math.round(bestSol.tint);
+    const afterRgb = evalOne(finalTemp, finalTint);
+    return {
+      ok: true,
+      temperature: finalTemp,
+      tint: finalTint,
+      beforeRgb,
+      afterRgb,
+      clamped: Math.abs(finalTemp) >= 100 || Math.abs(finalTint) >= 100,
+    };
+  }
+
   function defaultRecipe() {
     return {
       isConverted: true,
@@ -2573,6 +2714,8 @@
     isNeutralSilverBW,
     sourceCoordinates,
     sampleFilmBase,
+    sampleSourcePatchMedian,
+    solveNeutralWhiteBalance,
     normalizeCrop,
     getCroppedDimensions,
     defaultRecipe,

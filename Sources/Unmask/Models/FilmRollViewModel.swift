@@ -173,6 +173,7 @@ public final class FilmRollViewModel: ObservableObject {
 
     // MARK: Viewport UI state
     @Published public var isPickingFilmBase: Bool = false
+    @Published public var isPickingNeutral: Bool = false
     @Published public var isHoveringPreview: Bool = false
     @Published public var holdingBeforePreview: Bool = false
     @Published public var isCropping: Bool = false
@@ -1048,6 +1049,7 @@ public final class FilmRollViewModel: ObservableObject {
         currentHistogram = .empty
         isPreviewLoading = false
         isPickingFilmBase = false
+        isPickingNeutral = false
         holdingBeforePreview = false
         isCropping = false
         draftCrop = .full
@@ -1254,6 +1256,7 @@ public final class FilmRollViewModel: ObservableObject {
         }
         guard changed || currentPreviewItemID != item.id else { return }
         isPickingFilmBase = false
+        isPickingNeutral = false
         holdingBeforePreview = false
         if changed && isCropping {
             isCropping = false
@@ -1312,6 +1315,11 @@ public final class FilmRollViewModel: ObservableObject {
                 flipSelectedHorizontal()
                 return true
             }
+            if ch == "w" {
+                guard !items.isEmpty else { return false }
+                togglePickNeutral()
+                return true
+            }
         }
 
         switch event.keyCode {
@@ -1336,6 +1344,11 @@ public final class FilmRollViewModel: ObservableObject {
             if isPickingFilmBase {
                 isPickingFilmBase = false
                 statusBannerMessage = "Film base picking cancelled"
+                return true
+            }
+            if isPickingNeutral {
+                isPickingNeutral = false
+                statusBannerMessage = "Neutral white balance picking cancelled"
                 return true
             }
             if selectedIDs.count > 1, let item = selectedItem {
@@ -1403,6 +1416,9 @@ public final class FilmRollViewModel: ObservableObject {
     private func afterEdit(_ targets: [FilmItem], conversionModelChanged: Bool = false) {
         for item in targets { scheduleSidecarSave(item) }
         invalidateSizeSamples(for: targets.map(\.id))
+        if isPickingNeutral && selectedItem?.recipe.conversionModel == .blackAndWhite {
+            isPickingNeutral = false
+        }
         let refreshedAll = conversionModelChanged ? recomputeRollAnalysis(refreshUIOnChange: true) : false
         objectWillChange.send()
         if !refreshedAll {
@@ -1541,11 +1557,13 @@ public final class FilmRollViewModel: ObservableObject {
     public func enterCropMode() {
         guard let item = selectedItem else { return }
         isPickingFilmBase = false
+        isPickingNeutral = false
         holdingBeforePreview = false
         zoomScale = 1.0
         isCropping = true
         cropAspect = .free
-        draftCrop = item.recipe.crop?.normalized() ?? .full
+        // Smart 3.5% default inset on uncropped frames so users can immediately trim film borders or press Enter
+        draftCrop = item.recipe.crop?.normalized() ?? CropRect(x: 0.035, y: 0.035, w: 0.93, h: 0.93)
         cropDragStartRect = nil
         cropDragHandle = nil
         triggerPreviewRender()
@@ -1803,10 +1821,72 @@ public final class FilmRollViewModel: ObservableObject {
     }
 
     public func togglePickFilmBase() {
-        if !isPickingFilmBase && isCropping {
-            cancelCrop()
+        if !isPickingFilmBase {
+            if isCropping { cancelCrop() }
+            isPickingNeutral = false
         }
         isPickingFilmBase.toggle()
+    }
+
+    public func togglePickNeutral() {
+        guard let item = selectedItem else { return }
+        if item.recipe.conversionModel == .blackAndWhite {
+            isPickingNeutral = false
+            statusBannerMessage = "Neutral white balance is only available in Colour or Soft mode"
+            return
+        }
+        if !isPickingNeutral {
+            if isCropping { cancelCrop() }
+            isPickingFilmBase = false
+            holdingBeforePreview = false
+        }
+        isPickingNeutral.toggle()
+    }
+
+    /// Samples a 9x9 median linear patch at normalized display coords `(u, v)` and solves `(temperature, tint)` for neutral WB.
+    public func sampleNeutralWhiteBalanceAtNormalizedPoint(u: Double, v: Double) {
+        guard let item = selectedItem else { return }
+        isPickingNeutral = false
+        let src = Self.sourceCoordinates(u: u, v: v, recipe: item.recipe, ignoreCrop: isCropping)
+        let useFull = item.hasFullPixels
+        guard let sampled = RollAnalyzer.sampleSourcePatchMedian(
+            width: useFull ? item.fullWidth : item.analysisWidth,
+            height: useFull ? item.fullHeight : item.analysisHeight,
+            pixelsSRGBA: useFull ? item.fullPixelsRGBA : item.analysisPixelsRGBA,
+            normalizedU: src.u,
+            normalizedV: src.v,
+            radius: 4
+        ) else {
+            statusBannerMessage = "Could not sample that spot. Click a neutral grey or white surface."
+            return
+        }
+        let active = activeStats(for: item)
+        let sol = MetalFilmProcessor.shared.solveNeutralWhiteBalance(
+            sampleRgbLin: sampled,
+            stats: item.frameStats,
+            recipe: item.recipe,
+            rollAdjustedStats: active
+        )
+        guard sol.ok else {
+            switch sol.reason {
+            case .tooDark:
+                statusBannerMessage = "That spot is too dark to balance. Click a grey or white surface."
+            case .tooBright:
+                statusBannerMessage = "That spot is too bright to balance. Click a mid-grey or shaded white surface."
+            case .bwMode:
+                statusBannerMessage = "Neutral white balance is only available in Colour or Soft mode."
+            default:
+                statusBannerMessage = "Could not sample that spot. Click a neutral grey or white surface."
+            }
+            return
+        }
+        updateRecipe(for: item.id) { r in
+            r.temperature = sol.temperature
+            r.tint = sol.tint
+        }
+        statusBannerMessage = sol.clamped
+            ? "White balance matched (reached slider limit)"
+            : "White balance matched"
     }
 
     public func toggleBeforeAfter() {

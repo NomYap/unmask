@@ -662,10 +662,10 @@ test("converter.js: normalizeCrop, getCroppedDimensions & cropped renderPixelsCP
   }
 });
 
-// ---------- 7. Cross-File Version Lockstep (v0.3.4) & Zero-Em-Dash Editorial Check ----------
+// ---------- 7. Cross-File Version Lockstep (v0.3.5) & Zero-Em-Dash Editorial Check ----------
 
-test("Version lockstep: sw.js, index.html, 404.html, app.js, JSON-LD, build_app.sh, and sample-barbican.jpg all match 0.3.4", () => {
-  const EXPECTED_VERSION = "0.3.4";
+test("Version lockstep: sw.js, index.html, 404.html, app.js, JSON-LD, build_app.sh, and sample-barbican.jpg all match 0.3.5", () => {
+  const EXPECTED_VERSION = "0.3.5";
 
   assert.ok(
     fs.existsSync(path.join(WEBSITE, "assets", "sample-barbican.jpg")),
@@ -955,4 +955,63 @@ test("v0.3.4 regressions: ISO 400/27deg parsing, $ template safety, Flip+Rotate 
       }
     }
   }
+});
+
+test("v0.3.5 Pick Neutral solver: neutralizes cyan cast, rejects dark/bright/B&W, and sampleSourcePatchMedian ignores dust outliers", () => {
+  const { C } = loadWebModules();
+  assert.equal(typeof C.solveNeutralWhiteBalance, "function", "solveNeutralWhiteBalance must be exported");
+  assert.equal(typeof C.sampleSourcePatchMedian, "function", "sampleSourcePatchMedian must be exported");
+
+  // 1. sampleSourcePatchMedian ignores a single bright dust pixel in a 9x9 patch
+  const pw = 16, ph = 16;
+  const patchPixels = new Float32Array(pw * ph * 4);
+  for (let i = 0; i < pw * ph; i++) {
+    patchPixels[i * 4] = 0.5;
+    patchPixels[i * 4 + 1] = 0.3;
+    patchPixels[i * 4 + 2] = 0.2;
+    patchPixels[i * 4 + 3] = 1.0;
+  }
+  const centerIdx = (8 * pw + 8) * 4;
+  patchPixels[centerIdx] = 1.0;
+  patchPixels[centerIdx + 1] = 1.0;
+  patchPixels[centerIdx + 2] = 1.0;
+  const med = C.sampleSourcePatchMedian(patchPixels, pw, ph, 0.5, 0.5, 4);
+  assertClose(med[0], C.srgbToLin(0.5), 1e-5, "median R ignores dust spike");
+  assertClose(med[1], C.srgbToLin(0.3), 1e-5, "median G ignores dust spike");
+  assertClose(med[2], C.srgbToLin(0.2), 1e-5, "median B ignores dust spike");
+
+  // 2. Typical C-41 frame stats with a cyan-cast positive spot (higher negative R transmittance => lower positive R)
+  const stats = {
+    baseR: 0.72, baseG: 0.32, baseB: 0.12,
+    medR: 0.28, medG: 0.11, medB: 0.04,
+    spanR: 1.5, spanG: 1.4, spanB: 1.3,
+    isMonochromeNegative: false,
+    redUnclippedRatio: 1.0,
+  };
+  const baseRecipe = C.defaultRecipe();
+  // Negative sample with higher R density ratio -> cyan-tinted positive
+  const cyanNegSample = [0.22, 0.062, 0.022];
+  const solved = C.solveNeutralWhiteBalance(cyanNegSample, stats, baseRecipe);
+  assert.equal(solved.ok, true, "valid midtone neutral click must succeed");
+  assert.ok(Number.isInteger(solved.temperature) && solved.temperature >= -100 && solved.temperature <= 100);
+  assert.ok(Number.isInteger(solved.tint) && solved.tint >= -100 && solved.tint <= 100);
+  const spread = (rgb) => Math.max(...rgb) - Math.min(...rgb);
+  const beforeSpread = spread(solved.beforeRgb);
+  const afterSpread = spread(solved.afterRgb);
+  assert.ok(beforeSpread > 0.08, `expected noticeable initial cyan cast (got ${beforeSpread})`);
+  assert.ok(afterSpread < beforeSpread * 0.25, `expected strong neutralization (${beforeSpread} -> ${afterSpread})`);
+
+  // 3. Rejections: B&W mode, dead black (too-dark), blown white (too-bright)
+  const bwRecipe = Object.assign(C.defaultRecipe(), { conversionModel: 2 });
+  assert.deepEqual(C.solveNeutralWhiteBalance(cyanNegSample, stats, bwRecipe).reason, "bw-mode");
+
+  // Near film-base clear negative -> renders dead dark in positive (< 0.04)
+  const darkRes = C.solveNeutralWhiteBalance([0.95, 0.45, 0.18], stats, baseRecipe);
+  assert.equal(darkRes.ok, false);
+  assert.equal(darkRes.reason, "too-dark");
+
+  // Very dense negative -> renders blown bright in positive (> 0.96)
+  const brightRes = C.solveNeutralWhiteBalance([0.005, 0.002, 0.0005], stats, baseRecipe);
+  assert.equal(brightRes.ok, false);
+  assert.equal(brightRes.reason, "too-bright");
 });

@@ -1,4 +1,4 @@
-# Unmask: Turn Film Negatives Into Positives, Right in Your Browser (`v0.3.4`)
+# Unmask: Turn Film Negatives Into Positives, Right in Your Browser (`v0.3.5`)
 
 **Unmask** ([unmaskfilm.com](https://unmaskfilm.com) · [GitHub](https://github.com/NomYap/unmask)) is a free, open-source film negative converter for camera-scanned C-41 colour and black-and-white negatives. Open single shots or a whole roll directly in your browser at **[unmaskfilm.com](https://unmaskfilm.com)** (Windows, Linux, and macOS, including Intel Macs), or grab the optional **native Apple Silicon Mac app** (`macOS 14+`, M1 to M4) for faster bulk roll workflows and saved edits.
 
@@ -12,7 +12,7 @@ Picking a file on Unmask opens it directly inside your browser like a desktop ap
   - **Real Film Scans**: Opens Nikon NEF, Canon CR3 and CR2, Sony ARW, Fuji RAF, DNG, Olympus ORF, Panasonic RW2, Pentax PEF, Samsung SRW, Epson ERF, Hasselblad 3FR/FFF, Phase One IIQ, Leaf MOS, Leica RWL, Sigma X3F, uncompressed/LZW/Deflate 16-bit sRGB scanner TIFFs (VueScan, SilverFast, Epson Scan, Lightroom), JPEG, PNG, and WebP.
   - **Interactive Demo Reveal**: Click **Try Sample** to load a real 35mm Barbican Conservatory negative and click **Convert to Positive →** to watch the conversion live.
   - **Light & Dark Mode + Fullscreen Darkroom**: Automatically follows your OS Light or Dark appearance with a manual theme toggle in the header, plus a distraction-free **Fullscreen** darkroom mode (`F`, `Esc` exits).
-  - **Non-Destructive Crop & Roll Framing**: Icon-only interactive **Crop** tool (`C`) with Free, `3:2`, `4:5`, `1:1`, and Original aspect ratios plus **Apply to Roll** (with full Undo/Redo and Sync), alongside Flip Horizontal (`H`) and 90° Rotate CCW/CW (`⌘[` / `⌘]`).
+  - **Non-Destructive Crop, Focus Loupe & Pick Neutral**: Icon-only interactive **Crop** tool (`C`, starting at a smart `3.5%` border inset) with Free, `3:2`, `4:5`, `1:1`, and Original aspect ratios plus **Apply to Roll**, **100% / 200% Focus Loupe** (`Z`, `0` to Fit, click-drag pan), **1-Click Pick Neutral** white balance eyedropper (`W`), Flip Horizontal (`H`), and 90° Rotate CCW/CW (`⌘[` / `⌘]`).
   - **1-Click Colour & B&W Darkroom**: **Colour** (natural darkroom colour look with balanced blacks and smooth highlights), **Soft** (luminous matte look with gentler contrast and extra highlight latitude for harsh sun or further editing), and **B&W** (silver-gelatin black-and-white print look with rich blacks, with automatic Silver B&W detection plus tinted-base film support for T-Max and Fomapan), plus **Roll Analysis**, **Pick Base** (with automatic film-holder/backlight guard), viewport-only **Before / After** (`\`), and a border-aware live RGB histogram.
   - **Full-Resolution Exports with Live File-Size Estimates**: Export **JPEG** (with quality slider), lossless **PNG**, or **16-bit RGB TIFF** (with sRGB ICC profile) at `25%–100%` scale, with live estimated file sizes (`~X.X MB`) updating as you adjust Format, Quality, Resolution, or Crop. Save directly to a folder (Chrome/Edge) or download a streaming ZIP64 `.zip` archive, with optional **Film Metadata** (Film Stock, ISO, Analog Camera, Lens, Notes, plus an **Embed in exports** toggle and Unicode `UserComment` / `DateTimeDigitized` EXIF tags).
 - **Prefer a Native Mac App? (`Apple Silicon · macOS 14+`)**
@@ -33,6 +33,7 @@ Picking a file on Unmask opens it directly inside your browser like a desktop ap
 | Crop Frame (`Apply` / `Cancel`) | `C` (`Enter` applies, `Esc` cancels) | `C` (`Enter` applies, `Esc` cancels) |
 | Rotate Left / Right (90°) | `⌘[` / `⌘]` (`Ctrl+[` / `Ctrl+]`) or toolbar buttons | `⌘[` / `⌘]` |
 | Pick Film Base (Eyedropper) | Toolbar button (`Esc` to cancel) | `⇧⌘B` (`Esc` to cancel) |
+| Pick Neutral White Balance | `W` or Colour tab button (`Esc` to cancel) | `W` or Colour section button (`Esc` to cancel) |
 | Undo / Redo | `⌘Z` / `⇧⌘Z` (`Ctrl+Z` / `Ctrl+Shift+Z` or `Ctrl+Y`) | `⌘Z` / `⇧⌘Z` |
 | Copy / Paste Settings | `⇧⌘C` / `⇧⌘V` (`Ctrl+Shift+C` / `Ctrl+Shift+V`) | `⇧⌘C` / `⇧⌘V` |
 | Sync Settings to Selection / Roll | `⇧⌘S` (`Ctrl+Shift+S`) | `⇧⌘S` |
@@ -43,7 +44,7 @@ Picking a file on Unmask opens it directly inside your browser like a desktop ap
 | Import Negatives / Folder | **Open Scans** button or drag-and-drop | `⌘O` |
 | Toggle Roll Analysis | **Roll Analysis** toolbar button | `⌥⌘R` |
 | Match Reference Positive… | - | `⌥⌘M` |
-| Zoom In / Out / Fit | - | `⌘+` / `⌘-` / `⌘0` |
+| Zoom In / Out / Fit | `Z` (`Fit / 100% / 200%`), `0` (Fit), double-click | `⌘+` / `⌘-` / `⌘0` |
 
 ---
 
