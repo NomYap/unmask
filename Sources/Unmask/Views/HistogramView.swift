@@ -1,5 +1,143 @@
 import SwiftUI
 
+/// Direction B ("Darkroom Hardware") optical palette & machined geometry tokens
+/// shared across native macOS views (strictly zero @State).
+enum DarkroomTheme {
+    /// Strictly neutral darkroom surround for accurate colour judging
+    static let viewportBg = Color(red: 0.055, green: 0.055, blue: 0.062)
+    static let chromeBg = Color(red: 0.085, green: 0.085, blue: 0.094)
+    static let panelBg = Color(red: 0.105, green: 0.105, blue: 0.116)
+    static let toolbarBg = Color(red: 0.120, green: 0.120, blue: 0.132)
+    static let cardBg = Color(red: 0.088, green: 0.088, blue: 0.098)
+    static let controlBg = Color(red: 0.145, green: 0.145, blue: 0.160)
+    static let controlPressedBg = Color(red: 0.185, green: 0.185, blue: 0.205)
+
+    static let borderHairline = Color.white.opacity(0.11)
+    static let borderSubtle = Color.white.opacity(0.07)
+    static let borderStrong = Color.white.opacity(0.18)
+
+    /// Kodak Amber: negative scans, film rebate stencil codes, and active darkroom tools
+    static let amber = Color(red: 0.922, green: 0.580, blue: 0.220)
+    static let amberFill = Color(red: 0.769, green: 0.353, blue: 0.141)
+    static let amberFillPressed = Color(red: 0.650, green: 0.285, blue: 0.105)
+    static let amberSoft = Color(red: 0.922, green: 0.580, blue: 0.220).opacity(0.15)
+    static let amberBorder = Color(red: 0.922, green: 0.580, blue: 0.220).opacity(0.52)
+
+    /// Archival Teal: converted positive indicators and primary Export actions
+    static let teal = Color(red: 0.353, green: 0.761, blue: 0.800)
+    static let tealFill = Color(red: 0.122, green: 0.435, blue: 0.471)
+    static let tealFillPressed = Color(red: 0.095, green: 0.355, blue: 0.388)
+    static let tealSoft = Color(red: 0.353, green: 0.761, blue: 0.800).opacity(0.14)
+    static let tealBorder = Color(red: 0.353, green: 0.761, blue: 0.800).opacity(0.46)
+
+    static let inkOnFill = Color(red: 0.980, green: 0.973, blue: 0.957)
+
+    static let radiusControl: CGFloat = 4
+    static let radiusBadge: CGFloat = 3
+}
+
+/// Crisp machined 4pt hardware button style with subtle 1pt borders (zero @State).
+struct DarkroomButtonStyle: ButtonStyle {
+    enum Role {
+        case neutral
+        case amberActive
+        case amberProminent
+        case tealSubtle
+        case tealProminent
+    }
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    let role: Role
+    var compact: Bool = false
+    var iconOnly: Bool = false
+    var fillWidth: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed && isEnabled
+        let hPad: CGFloat = iconOnly ? (compact ? 6 : 7) : (compact ? 8 : 10)
+        let vPad: CGFloat = compact ? 4 : 5
+
+        configuration.label
+            .font(.system(size: compact ? 11 : 12, weight: labelWeight))
+            .foregroundColor(foregroundColor)
+            .padding(.horizontal, hPad)
+            .padding(.vertical, vPad)
+            .frame(maxWidth: fillWidth ? .infinity : nil)
+            .background(
+                RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                    .fill(backgroundColor(pressed: pressed))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                    .stroke(borderColor, lineWidth: 1)
+            )
+            .opacity(isEnabled ? 1.0 : 0.42)
+            .contentShape(RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl))
+    }
+
+    private var labelWeight: Font.Weight {
+        switch role {
+        case .amberProminent, .tealProminent, .amberActive: return .semibold
+        case .tealSubtle, .neutral: return .medium
+        }
+    }
+
+    private var foregroundColor: Color {
+        switch role {
+        case .neutral: return Color.primary.opacity(0.92)
+        case .amberActive: return DarkroomTheme.amber
+        case .amberProminent, .tealProminent: return DarkroomTheme.inkOnFill
+        case .tealSubtle: return DarkroomTheme.teal
+        }
+    }
+
+    private func backgroundColor(pressed: Bool) -> Color {
+        switch role {
+        case .neutral:
+            return pressed ? DarkroomTheme.controlPressedBg : DarkroomTheme.controlBg
+        case .amberActive:
+            return pressed ? DarkroomTheme.amber.opacity(0.24) : DarkroomTheme.amberSoft
+        case .amberProminent:
+            return pressed ? DarkroomTheme.amberFillPressed : DarkroomTheme.amberFill
+        case .tealSubtle:
+            return pressed ? DarkroomTheme.teal.opacity(0.22) : DarkroomTheme.tealSoft
+        case .tealProminent:
+            return pressed ? DarkroomTheme.tealFillPressed : DarkroomTheme.tealFill
+        }
+    }
+
+    private var borderColor: Color {
+        switch role {
+        case .neutral: return DarkroomTheme.borderHairline
+        case .amberActive: return DarkroomTheme.amberBorder
+        case .amberProminent: return DarkroomTheme.amber.opacity(0.60)
+        case .tealSubtle: return DarkroomTheme.tealBorder
+        case .tealProminent: return DarkroomTheme.teal.opacity(0.55)
+        }
+    }
+}
+
+/// Machined 4pt darkroom hardware inspector card replacing soft rounded native GroupBox.
+struct DarkroomCardStyle: GroupBoxStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            configuration.label
+            configuration.content
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                .fill(DarkroomTheme.cardBg)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                .stroke(DarkroomTheme.borderHairline, lineWidth: 1)
+        )
+    }
+}
+
 public struct HistogramView: View {
     public let histogram: HistogramData
     public let stats: ChannelDensityStats
@@ -14,11 +152,11 @@ public struct HistogramView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(Color(red: 0.07, green: 0.07, blue: 0.08))
+                RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                    .fill(DarkroomTheme.viewportBg)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                            .stroke(DarkroomTheme.borderHairline, lineWidth: 1)
                     )
 
                 GeometryReader { geo in
@@ -28,15 +166,18 @@ public struct HistogramView: View {
                             path.move(to: CGPoint(x: x, y: 0))
                             path.addLine(to: CGPoint(x: x, y: geo.size.height))
                         }
+                        let midY = geo.size.height * 0.5
+                        path.move(to: CGPoint(x: 0, y: midY))
+                        path.addLine(to: CGPoint(x: geo.size.width, y: midY))
                     }
-                    .stroke(Color.white.opacity(0.06), lineWidth: 1)
+                    .stroke(Color.white.opacity(0.055), lineWidth: 1)
                 }
 
                 Canvas { context, size in
                     drawChannel(context: context, size: size, bins: histogram.redBins, color: Color(red: 1.0, green: 0.28, blue: 0.28))
                     drawChannel(context: context, size: size, bins: histogram.greenBins, color: Color(red: 0.25, green: 0.92, blue: 0.45))
                     drawChannel(context: context, size: size, bins: histogram.blueBins, color: Color(red: 0.30, green: 0.58, blue: 1.0))
-                    drawChannelStroke(context: context, size: size, bins: histogram.lumaBins, color: Color.white.opacity(0.65))
+                    drawChannelStroke(context: context, size: size, bins: histogram.lumaBins, color: Color.white.opacity(0.68))
                 }
                 .padding(4)
             }
@@ -49,7 +190,7 @@ public struct HistogramView: View {
                 let baseTooltip = String(format: "Film base linear RGB: base(%.2f, %.2f, %.2f)", bR, bG, bB)
 
                 HStack(spacing: 5) {
-                    Circle()
+                    RoundedRectangle(cornerRadius: 2)
                         .fill(
                             Color(
                                 red: Double(RollAnalyzer.linToSrgb(bR)),
@@ -59,15 +200,15 @@ public struct HistogramView: View {
                         )
                         .frame(width: 10, height: 10)
                         .overlay(
-                            Circle().stroke(
-                                hasCustomBase ? Color.orange : Color.white.opacity(0.4),
-                                lineWidth: hasCustomBase ? 1.5 : 0.5
+                            RoundedRectangle(cornerRadius: 2).stroke(
+                                hasCustomBase ? DarkroomTheme.amber : Color.white.opacity(0.35),
+                                lineWidth: hasCustomBase ? 1.5 : 0.8
                             )
                         )
 
                     Text("Film Base")
                         .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(hasCustomBase ? .orange : .secondary)
+                        .foregroundColor(hasCustomBase ? DarkroomTheme.amber : .secondary)
                         .lineLimit(1)
                 }
                 .help(baseTooltip)
@@ -75,49 +216,64 @@ public struct HistogramView: View {
                 Spacer()
 
                 if hasCustomBase {
-                    Text("Custom Base")
-                        .font(.system(size: 9, weight: .semibold))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color.orange.opacity(0.2))
-                        .foregroundColor(.orange)
-                        .cornerRadius(3)
-                        .help(baseTooltip)
+                    statusBadge(
+                        "Custom Base",
+                        fg: DarkroomTheme.amber,
+                        bg: DarkroomTheme.amberSoft,
+                        border: DarkroomTheme.amberBorder
+                    )
+                    .help(baseTooltip)
                 } else if stats.rollBalanced {
-                    Text("Roll Balance")
-                        .font(.system(size: 9, weight: .semibold))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color.blue.opacity(0.22))
-                        .foregroundColor(.blue)
-                        .cornerRadius(3)
-                        .help("Shared roll-wide colour balance active")
+                    statusBadge(
+                        "Roll Balance",
+                        fg: DarkroomTheme.teal,
+                        bg: DarkroomTheme.tealSoft,
+                        border: DarkroomTheme.tealBorder
+                    )
+                    .help("Shared roll-wide colour balance active")
                 } else if RollAnalyzer.isNeutralSilverBW(stats) {
-                    Text("Silver B&W")
-                        .font(.system(size: 9, weight: .semibold))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color.white.opacity(0.12))
-                        .foregroundColor(.primary.opacity(0.85))
-                        .cornerRadius(3)
-                        .help("Neutral silver black-and-white negative detected")
+                    statusBadge(
+                        "Silver B&W",
+                        fg: Color.primary.opacity(0.88),
+                        bg: Color.white.opacity(0.08),
+                        border: Color.white.opacity(0.22)
+                    )
+                    .help("Neutral silver black-and-white negative detected")
                 } else if stats.redUnclippedRatio < 0.95 {
-                    Text("Clipped-Red 8-bit")
-                        .font(.system(size: 9, weight: .semibold))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color.yellow.opacity(0.18))
-                        .foregroundColor(.yellow)
-                        .cornerRadius(3)
-                        .help("Red channel clipped in 8-bit scan · highlight reconstruction active")
+                    statusBadge(
+                        "Clipped-Red 8-bit",
+                        fg: DarkroomTheme.amber,
+                        bg: DarkroomTheme.amberSoft,
+                        border: DarkroomTheme.amberBorder
+                    )
+                    .help("Red channel clipped in 8-bit scan · highlight reconstruction active")
                 } else {
-                    Text("Auto Frame")
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundColor(.secondary)
-                        .help(baseTooltip)
+                    statusBadge(
+                        "Auto Frame",
+                        fg: DarkroomTheme.teal,
+                        bg: DarkroomTheme.tealSoft,
+                        border: DarkroomTheme.tealBorder
+                    )
+                    .help(baseTooltip)
                 }
             }
         }
+    }
+
+    private func statusBadge(_ text: String, fg: Color, bg: Color, border: Color) -> some View {
+        Text(text)
+            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: DarkroomTheme.radiusBadge)
+                    .fill(bg)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DarkroomTheme.radiusBadge)
+                    .stroke(border, lineWidth: 1)
+            )
+            .foregroundColor(fg)
     }
 
     private func drawChannel(context: GraphicsContext, size: CGSize, bins: [Float], color: Color) {

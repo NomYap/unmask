@@ -1,11 +1,11 @@
-# Unmask (v0.3.5)
+# Unmask (v0.3.6)
 
 > Turn film negatives into positives, right in your browser. Free, open-source, and 100% local. Converts camera-scanned C-41 colour and black-and-white negatives (RAW, TIFF, or JPEG) for single photos or a whole roll on Windows, Linux, and macOS, plus an optional native Apple Silicon macOS app for faster bulk roll workflows.
 
 - Website: https://unmaskfilm.com/
 - Source Code: https://github.com/NomYap/unmask
 - macOS Releases (Apple Silicon · macOS 14+): https://github.com/NomYap/unmask/releases/latest
-- Current Version: 0.3.5
+- Current Version: 0.3.6
 - License: GNU General Public License v3.0 (GPLv3) (https://github.com/NomYap/unmask/blob/main/LICENSE)
 - Third-Party Open-Source Notices (LibRaw LGPL-2.1/CDDL-1.0 & libraw-wasm MIT): https://unmaskfilm.com/wasm/THIRD_PARTY_LICENSES.txt
 - Optional Support: https://buymeacoffee.com/paymon

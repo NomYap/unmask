@@ -1,11 +1,11 @@
-/* Unmask Web Studio Service Worker (v0.3.5)
+/* Unmask Web Studio Service Worker (v0.3.6)
    - Cache-busting { cache: "reload" } precache (no HTTP disk cache poisoning; never swallows install failure)
    - Network-first for HTML & unversioned files so deploys arrive immediately without HTML/JS version skew
-   - Exact-query versioned shell matching (?v=0.3.5) + immutable self-hosted WOFF2 fonts with offline fallback
+   - Exact-query versioned shell matching (?v=0.3.6) + immutable self-hosted WOFF2 fonts with offline fallback
    - Decoupled WASM_CACHE ("unmask-wasm-libraw-0.22.1") so CSS/JS updates never purge unchanged libraw.wasm
    - Strictly lazy caching for /wasm/*, /raw-worker.js, and sample JPEGs (NEVER pre-cached on cold load) */
 
-const APP_VERSION = "0.3.5";
+const APP_VERSION = "0.3.6";
 const SHELL_CACHE = `unmask-shell-v${APP_VERSION}`;
 const WASM_CACHE = "unmask-wasm-libraw-0.22.1";
 const KEEP_CACHES = new Set([SHELL_CACHE, WASM_CACHE]);
@@ -16,13 +16,14 @@ const SHELL_URLS = [
   `/converter.js?v=${APP_VERSION}`,
   `/encoders.js?v=${APP_VERSION}`,
   `/raw-decoder.js?v=${APP_VERSION}`,
+  `/app-state.js?v=${APP_VERSION}`,
+  `/app-viewport.js?v=${APP_VERSION}`,
+  `/app-export.js?v=${APP_VERSION}`,
   `/app.js?v=${APP_VERSION}`,
   "/manifest.webmanifest",
   "/assets/favicon.png",
   "/assets/icon.png",
   "/assets/icon-192.png",
-  "/assets/fonts/newsreader-400-latin.woff2",
-  "/assets/fonts/newsreader-500-latin.woff2",
   "/assets/fonts/plus-jakarta-sans-latin.woff2",
   "/assets/fonts/ibm-plex-mono-400-latin.woff2",
   "/assets/fonts/ibm-plex-mono-500-latin.woff2",
@@ -130,7 +131,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Immutable self-hosted fonts & versioned app shell (?v=0.3.5): exact cache hit avoids skew on future ?v= deploys
+  // Immutable self-hosted fonts & versioned app shell (?v=0.3.6): exact cache hit avoids skew on future ?v= deploys
   const isImmutableFont = url.pathname.startsWith("/assets/fonts/");
   const isVersionedShell =
     url.search === `?v=${APP_VERSION}` &&

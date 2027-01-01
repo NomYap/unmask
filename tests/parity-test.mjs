@@ -662,10 +662,10 @@ test("converter.js: normalizeCrop, getCroppedDimensions & cropped renderPixelsCP
   }
 });
 
-// ---------- 7. Cross-File Version Lockstep (v0.3.5) & Zero-Em-Dash Editorial Check ----------
+// ---------- 7. Cross-File Version Lockstep (v0.3.6) & Zero-Em-Dash Editorial Check ----------
 
-test("Version lockstep: sw.js, index.html, 404.html, app.js, JSON-LD, build_app.sh, and sample-barbican.jpg all match 0.3.5", () => {
-  const EXPECTED_VERSION = "0.3.5";
+test("Version lockstep: sw.js, index.html, 404.html, app-state.js, JSON-LD, build_app.sh, and sample-barbican.jpg all match 0.3.6", () => {
+  const EXPECTED_VERSION = "0.3.6";
 
   assert.ok(
     fs.existsSync(path.join(WEBSITE, "assets", "sample-barbican.jpg")),
@@ -683,13 +683,16 @@ test("Version lockstep: sw.js, index.html, 404.html, app.js, JSON-LD, build_app.
   assert.ok(wasmCacheMatch, "sw.js must define decoupled string WASM_CACHE");
   assert.equal(wasmCacheMatch[1], "unmask-wasm-libraw-0.22.1", "sw.js WASM_CACHE must be decoupled from APP_VERSION");
 
-  // 2. website/index.html (?v= query strings & JSON-LD softwareVersion)
+  // 2. website/index.html (?v= query strings & JSON-LD softwareVersion) + sw.js SHELL_URLS
   const indexHtml = fs.readFileSync(path.join(WEBSITE, "index.html"), "utf8");
   const expectedVersionedAssets = [
     "styles.css",
     "converter.js",
     "encoders.js",
     "raw-decoder.js",
+    "app-state.js",
+    "app-viewport.js",
+    "app-export.js",
     "app.js",
   ];
   for (const asset of expectedVersionedAssets) {
@@ -697,6 +700,7 @@ test("Version lockstep: sw.js, index.html, 404.html, app.js, JSON-LD, build_app.
     const m = indexHtml.match(re);
     assert.ok(m, `index.html must reference ${asset}?v=${EXPECTED_VERSION}`);
     assert.equal(m[1], EXPECTED_VERSION, `index.html ${asset} query version`);
+    assert.ok(swSrc.includes(`/${asset}?v=\${APP_VERSION}`), `sw.js SHELL_URLS must include /${asset}?v=\${APP_VERSION}`);
   }
   const allIndexQ = [...indexHtml.matchAll(/\?v=([^"'\s>]+)/g)].map((m) => m[1]);
   assert.ok(allIndexQ.length >= expectedVersionedAssets.length);
@@ -709,18 +713,27 @@ test("Version lockstep: sw.js, index.html, 404.html, app.js, JSON-LD, build_app.
   const ld = JSON.parse(ldMatch[1]);
   assert.equal(ld.softwareVersion, EXPECTED_VERSION, "index.html JSON-LD softwareVersion");
 
-  // 3. website/404.html & website/app.js SAMPLE_URL
+  // 3. website/404.html & website/app-state.js SAMPLE_URL
   const html404 = fs.readFileSync(path.join(WEBSITE, "404.html"), "utf8");
   const m404 = html404.match(/\/styles\.css\?v=([^"'\s>]+)/);
   assert.ok(m404, "404.html must reference /styles.css?v=...");
   assert.equal(m404[1], EXPECTED_VERSION, "404.html styles.css query version");
 
-  const appJs = fs.readFileSync(path.join(WEBSITE, "app.js"), "utf8");
-  const mSample = appJs.match(/sample-barbican\.jpg\?v=([^"'\s>]+)/);
-  assert.ok(mSample, "app.js must reference sample-barbican.jpg?v=...");
-  assert.equal(mSample[1], EXPECTED_VERSION, "app.js sample-barbican.jpg query version");
+  const appStateJs = fs.readFileSync(path.join(WEBSITE, "app-state.js"), "utf8");
+  const mSample = appStateJs.match(/sample-barbican\.jpg\?v=([^"'\s>]+)/);
+  assert.ok(mSample, "app-state.js must reference sample-barbican.jpg?v=...");
+  assert.equal(mSample[1], EXPECTED_VERSION, "app-state.js sample-barbican.jpg query version");
 
-  // 4. build_app.sh CFBundleShortVersionString
+  // 4. Direction B hardware hygiene: zero newsreader references & zero 999px curved pills
+  const stylesCss = fs.readFileSync(path.join(WEBSITE, "styles.css"), "utf8");
+  assert.ok(!/999px/i.test(stylesCss), "styles.css must contain zero 999px curved pill radii");
+  for (const [name, txt] of [["styles.css", stylesCss], ["sw.js", swSrc], ["index.html", indexHtml], ["404.html", html404]]) {
+    assert.ok(!/newsreader/i.test(txt), `${name} must contain zero Newsreader references`);
+  }
+  assert.ok(!fs.existsSync(path.join(WEBSITE, "assets", "fonts", "newsreader-400-latin.woff2")), "newsreader-400-latin.woff2 must be removed");
+  assert.ok(!fs.existsSync(path.join(WEBSITE, "assets", "fonts", "newsreader-500-latin.woff2")), "newsreader-500-latin.woff2 must be removed");
+
+  // 5. build_app.sh CFBundleShortVersionString
   const buildSh = fs.readFileSync(path.join(ROOT, "build_app.sh"), "utf8");
   const plistMatch = buildSh.match(
     /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/
@@ -766,12 +779,16 @@ function extractJsStringLiterals(src) {
   return literals;
 }
 
-test("Editorial copy hygiene: zero em dashes in index.html, 404.html, app.js, and README.md", () => {
+test("Editorial copy hygiene: zero em dashes in index.html, 404.html, styles.css, app*.js, and README.md", () => {
   const emDashRe = /\u2014|&mdash;|&#8212;|&#x2014;/i;
 
   const targets = [
     ["website/index.html", path.join(WEBSITE, "index.html")],
     ["website/404.html", path.join(WEBSITE, "404.html")],
+    ["website/styles.css", path.join(WEBSITE, "styles.css")],
+    ["website/app-state.js", path.join(WEBSITE, "app-state.js")],
+    ["website/app-viewport.js", path.join(WEBSITE, "app-viewport.js")],
+    ["website/app-export.js", path.join(WEBSITE, "app-export.js")],
     ["website/app.js", path.join(WEBSITE, "app.js")],
     ["README.md", path.join(ROOT, "README.md")],
   ];
@@ -786,17 +803,21 @@ test("Editorial copy hygiene: zero em dashes in index.html, 404.html, app.js, an
     );
   }
 
-  const appJs = fs.readFileSync(path.join(WEBSITE, "app.js"), "utf8");
-  const strings = extractJsStringLiterals(appJs);
-  assert.ok(strings.length > 50, "expected to scan app.js string literals");
-  for (const lit of strings) {
-    const match = lit.match(emDashRe);
-    assert.equal(
-      match ? match[0] : null,
-      null,
-      `website/app.js UI string must contain zero em dashes (found in ${lit.slice(0, 80)})`
-    );
+  let totalLiterals = 0;
+  for (const appFile of ["app-state.js", "app-viewport.js", "app-export.js", "app.js"]) {
+    const src = fs.readFileSync(path.join(WEBSITE, appFile), "utf8");
+    const strings = extractJsStringLiterals(src);
+    totalLiterals += strings.length;
+    for (const lit of strings) {
+      const match = lit.match(emDashRe);
+      assert.equal(
+        match ? match[0] : null,
+        null,
+        `website/${appFile} UI string must contain zero em dashes (found in ${lit.slice(0, 80)})`
+      );
+    }
   }
+  assert.ok(totalLiterals > 50, "expected to scan app*.js string literals");
 });
 
 // Recursively collect text files for clean-room hygiene scanning
@@ -875,14 +896,14 @@ test("v0.3.4 regressions: ISO 400/27deg parsing, $ template safety, Flip+Rotate 
     assert.equal(parsed.exif[34855], 400, `EXIF ISO for "${isoInput}" must parse as 400`);
   }
 
-  // 2. $ filename template safety in website/app.js (callback replacers prevent $&, $', $$ corruption)
-  const appSrc = fs.readFileSync(path.join(WEBSITE, "app.js"), "utf8");
+  // 2. $ filename template safety in website/app-state.js (callback replacers prevent $&, $', $$ corruption)
+  const appStateSrc = fs.readFileSync(path.join(WEBSITE, "app-state.js"), "utf8");
   assert.ok(
-    appSrc.includes(".replace(/\\{name\\}/gi, () => stem)") &&
-      appSrc.includes(".replace(/\\{stock\\}/gi, () => stock)"),
-    "app.js formatExportFilename must use callback replacers to protect $ characters"
+    appStateSrc.includes(".replace(/\\{name\\}/gi, () => stem)") &&
+      appStateSrc.includes(".replace(/\\{stock\\}/gi, () => stock)"),
+    "app-state.js formatExportFilename must use callback replacers to protect $ characters"
   );
-  const copyKeysMatch = appSrc.match(/const COPYABLE_ADJUSTMENT_KEYS = \[([\s\S]*?)\];/);
+  const copyKeysMatch = appStateSrc.match(/const COPYABLE_ADJUSTMENT_KEYS = \[([\s\S]*?)\];/);
   assert.ok(copyKeysMatch && !/["']crop["']/.test(copyKeysMatch[1]), "COPYABLE_ADJUSTMENT_KEYS must exclude crop");
 
   // Verify callback replacement preserves literal $ patterns without substitution

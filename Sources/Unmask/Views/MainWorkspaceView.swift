@@ -27,13 +27,13 @@ public struct MainWorkspaceView: View {
                 Divider().background(Color.black)
 
                 rightInspector
-                    .frame(width: 330)
+                    .frame(width: 332)
             }
 
             Divider().background(Color.black)
             bottomStatusBar
         }
-        .background(Color(red: 0.11, green: 0.11, blue: 0.12))
+        .background(DarkroomTheme.chromeBg)
         .preferredColorScheme(.dark)
         .onDrop(of: [.fileURL], isTargeted: $viewModel.isDropTargeted) { providers in
             viewModel.handleDroppedProviders(providers)
@@ -42,15 +42,20 @@ public struct MainWorkspaceView: View {
 
     private var hasItems: Bool { !viewModel.items.isEmpty }
 
+    private var isViewingNegative: Bool {
+        hasItems && (viewModel.holdingBeforePreview || viewModel.selectedItem?.recipe.isConverted == false)
+    }
+
     // MARK: - Top Toolbar
     private var topToolbar: some View {
         HStack(spacing: 8) {
             HStack(spacing: 7) {
                 Image(systemName: "film.stack.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(.orange)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(DarkroomTheme.amber)
                 Text("Unmask")
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .font(.system(size: 14, weight: .bold))
+                    .tracking(0.3)
             }
 
             Divider().frame(height: 18)
@@ -58,23 +63,24 @@ public struct MainWorkspaceView: View {
             Button(action: { viewModel.openImportPanel() }) {
                 Label("Import…", systemImage: "folder.badge.plus")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.orange)
+            .buttonStyle(DarkroomButtonStyle(role: .amberProminent))
             .help("Import RAW/TIFF/JPEG negatives or a whole folder (⌘O) or drag them onto the window")
 
-            HStack(spacing: 2) {
+            HStack(spacing: 3) {
                 Button(action: { viewModel.undo(allowTextFieldUndo: false) }) {
                     Image(systemName: "arrow.uturn.backward")
                 }
+                .buttonStyle(DarkroomButtonStyle(role: .neutral, iconOnly: true))
                 .disabled(!viewModel.canUndo)
                 .help("Undo (⌘Z)")
+
                 Button(action: { viewModel.redo(allowTextFieldUndo: false) }) {
                     Image(systemName: "arrow.uturn.forward")
                 }
+                .buttonStyle(DarkroomButtonStyle(role: .neutral, iconOnly: true))
                 .disabled(!viewModel.canRedo)
                 .help("Redo (⇧⌘Z)")
             }
-            .buttonStyle(.bordered)
 
             Button(action: { viewModel.syncCurrentSettingsToEntireRoll() }) {
                 Label(
@@ -82,7 +88,7 @@ public struct MainWorkspaceView: View {
                     systemImage: "arrow.triangle.2.circlepath"
                 )
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(DarkroomButtonStyle(role: .neutral))
             .disabled(viewModel.items.count < 2)
             .help("Copy this frame's conversion & edits (and a picked film base) to the selected frames, or the whole roll (⇧⌘S). ⌘/⇧-click frames to select.")
 
@@ -95,8 +101,7 @@ public struct MainWorkspaceView: View {
                         systemImage: "eyedropper.halffull"
                     )
                 }
-                .buttonStyle(.bordered)
-                .tint(viewModel.isPickingFilmBase ? .orange : .secondary)
+                .buttonStyle(DarkroomButtonStyle(role: viewModel.isPickingFilmBase ? .amberActive : .neutral))
                 .disabled(!hasItems)
                 .help("Click the blank orange film border if colours look off (⇧⌘B · Esc cancels)")
 
@@ -104,31 +109,36 @@ public struct MainWorkspaceView: View {
                     Button("Auto") {
                         viewModel.resetFilmBaseToAuto()
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(DarkroomButtonStyle(role: .neutral, compact: true))
                     .help("Reset Film Base to automatic estimate")
                 }
 
-                HStack(spacing: 2) {
+                HStack(spacing: 3) {
+                    let cropHighlighted = viewModel.isCropping || viewModel.selectedItem?.recipe.crop != nil
                     Button(action: { viewModel.toggleCropMode() }) {
                         Image(systemName: "crop")
                     }
-                    .tint((viewModel.isCropping || viewModel.selectedItem?.recipe.crop != nil) ? .orange : .secondary)
+                    .buttonStyle(DarkroomButtonStyle(role: cropHighlighted ? .amberActive : .neutral, iconOnly: true))
                     .help("Crop frame (C)")
+
                     Button(action: { viewModel.flipSelectedHorizontal() }) {
                         Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
                     }
+                    .buttonStyle(DarkroomButtonStyle(role: .neutral, iconOnly: true))
                     .help("Flip horizontal (H)")
+
                     Button(action: { viewModel.rotateSelected(clockwise: false) }) {
                         Image(systemName: "rotate.left")
                     }
+                    .buttonStyle(DarkroomButtonStyle(role: .neutral, iconOnly: true))
                     .help("Rotate left 90° (⌘[)")
+
                     Button(action: { viewModel.rotateSelected(clockwise: true) }) {
                         Image(systemName: "rotate.right")
                     }
+                    .buttonStyle(DarkroomButtonStyle(role: .neutral, iconOnly: true))
                     .help("Rotate right 90° (⌘])")
                 }
-                .buttonStyle(.bordered)
                 .disabled(!hasItems)
 
                 Button(action: { viewModel.toggleBeforeAfter() }) {
@@ -137,8 +147,7 @@ public struct MainWorkspaceView: View {
                         systemImage: viewModel.holdingBeforePreview ? "eye.slash.fill" : "eye.fill"
                     )
                 }
-                .buttonStyle(.bordered)
-                .tint(viewModel.holdingBeforePreview ? .purple : .secondary)
+                .buttonStyle(DarkroomButtonStyle(role: viewModel.holdingBeforePreview ? .amberActive : .neutral))
                 .disabled(!hasItems)
                 .help("Compare original negative scan vs converted positive (Shortcut: \\)")
             }
@@ -149,7 +158,7 @@ public struct MainWorkspaceView: View {
                 Button(action: { viewModel.exportSelectedFrame() }) {
                     Label("Export", systemImage: "square.and.arrow.up")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(DarkroomButtonStyle(role: .tealSubtle))
                 .disabled(!hasItems || viewModel.isExporting)
                 .help("Export the current frame as \(viewModel.exportFormat.pickerLabel) (⌘E)")
 
@@ -161,8 +170,7 @@ public struct MainWorkspaceView: View {
                         systemImage: "square.stack.3d.up.fill"
                     )
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.blue)
+                .buttonStyle(DarkroomButtonStyle(role: .tealProminent))
                 .disabled(!hasItems || viewModel.isExporting)
                 .help("Export every frame (or the selected frames) to a folder (⇧⌘E)")
             }
@@ -170,15 +178,16 @@ public struct MainWorkspaceView: View {
         .lineLimit(1)
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(Color(red: 0.14, green: 0.14, blue: 0.16))
+        .padding(.vertical, 8)
+        .background(DarkroomTheme.toolbarBg)
     }
 
     // MARK: - Interactive Crop Bar (visible only while cropping)
     private var cropToolbar: some View {
         HStack(spacing: 8) {
-            Text("Aspect")
-                .font(.system(size: 11, weight: .semibold))
+            Text("ASPECT")
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .tracking(0.6)
                 .foregroundColor(.secondary)
 
             HStack(spacing: 3) {
@@ -187,9 +196,7 @@ public struct MainWorkspaceView: View {
                     Button(aspect.label) {
                         viewModel.setCropAspect(aspect)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .tint(active ? .orange : .secondary)
+                    .buttonStyle(DarkroomButtonStyle(role: active ? .amberActive : .neutral, compact: true))
                 }
             }
 
@@ -199,51 +206,57 @@ public struct MainWorkspaceView: View {
                 let dims = viewModel.draftCropPixelDimensions(for: item)
                 Text("\(dims.width) × \(dims.height) px")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundColor(.orange)
+                    .monospacedDigit()
+                    .foregroundColor(DarkroomTheme.amber)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: DarkroomTheme.radiusBadge)
+                            .fill(DarkroomTheme.cardBg)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DarkroomTheme.radiusBadge)
+                            .stroke(DarkroomTheme.amberBorder, lineWidth: 1)
+                    )
             }
 
             Button("Apply") {
                 viewModel.applyCrop()
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.orange)
-            .controlSize(.small)
+            .buttonStyle(DarkroomButtonStyle(role: .amberProminent, compact: true))
             .help("Apply crop (Enter)")
 
             if viewModel.items.count >= 2 {
                 Button("Apply to Roll") {
                     viewModel.applyCropToRoll()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(DarkroomButtonStyle(role: .neutral, compact: true))
                 .help("Use this crop on every frame in the roll")
             }
 
             Button("Reset Crop") {
                 viewModel.resetDraftCrop()
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(DarkroomButtonStyle(role: .neutral, compact: true))
             .help("Reset to the full frame")
 
             Button("Cancel") {
                 viewModel.cancelCrop()
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(DarkroomButtonStyle(role: .neutral, compact: true))
             .help("Cancel crop (Esc)")
         }
         .lineLimit(1)
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
-        .background(Color(red: 0.12, green: 0.12, blue: 0.14))
+        .background(DarkroomTheme.panelBg)
     }
 
     // MARK: - Center Viewport & Bottom Filmstrip
     private var centerViewportAndFilmstrip: some View {
         VStack(spacing: 0) {
             ZStack {
-                Color(red: 0.08, green: 0.08, blue: 0.09)
+                DarkroomTheme.viewportBg
 
                 if !hasItems {
                     emptyState
@@ -257,9 +270,12 @@ public struct MainWorkspaceView: View {
                 viewportHUD
 
                 if viewModel.isDropTargeted {
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color.orange, lineWidth: 3)
-                        .background(Color.orange.opacity(0.12))
+                    RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                        .stroke(DarkroomTheme.amber, lineWidth: 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                                .fill(DarkroomTheme.amber.opacity(0.10))
+                        )
                         .padding(12)
                         .allowsHitTesting(false)
                 }
@@ -284,26 +300,24 @@ public struct MainWorkspaceView: View {
                     .foregroundColor(.secondary)
             } else {
                 Image(systemName: "film.stack")
-                    .font(.system(size: 54, weight: .light))
-                    .foregroundColor(.orange.opacity(0.85))
+                    .font(.system(size: 48, weight: .light))
+                    .foregroundColor(DarkroomTheme.amber.opacity(0.9))
                 Text("Drop a roll of film negatives here")
-                    .font(.system(size: 18, weight: .semibold, design: .rounded))
+                    .font(.system(size: 17, weight: .semibold))
                 Text("Camera RAW (NEF, CR3, ARW, DNG…), TIFF, JPEG or PNG. Files or whole folders.\nEvery frame is converted automatically.")
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
                 Button(action: { viewModel.openImportPanel() }) {
                     Label("Import Negatives…", systemImage: "folder.badge.plus")
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.orange)
-                .controlSize(.large)
-                Text("← → move between frames  •  ⌘/⇧-click to multi-select  •  \\ before/after  •  ⌘Z undo")
-                    .font(.system(size: 10))
+                .buttonStyle(DarkroomButtonStyle(role: .amberProminent))
+                Text("← → move between frames · ⌘/⇧-click to multi-select · \\ before/after · ⌘Z undo")
+                    .font(.system(size: 10, design: .monospaced))
                     .foregroundColor(.secondary.opacity(0.8))
-                    .padding(.top, 6)
+                    .padding(.top, 4)
 
                 if !viewModel.recentRolls.isEmpty {
                     recentRollsPanel
@@ -319,7 +333,8 @@ public struct MainWorkspaceView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("RECENT ROLLS")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .tracking(0.6)
                     .foregroundColor(.secondary)
                 Spacer()
                 Button("Clear") {
@@ -330,13 +345,13 @@ public struct MainWorkspaceView: View {
             }
             .padding(.horizontal, 4)
 
-            VStack(spacing: 2) {
+            VStack(spacing: 3) {
                 ForEach(viewModel.recentRolls) { entry in
                     Button(action: { viewModel.openRecent(entry) }) {
                         HStack(spacing: 8) {
                             Image(systemName: entry.isDirectory ? "folder.fill" : "photo")
                                 .font(.system(size: 11))
-                                .foregroundColor(.orange.opacity(0.85))
+                                .foregroundColor(DarkroomTheme.amber.opacity(0.88))
                                 .frame(width: 14)
 
                             Text(entry.displayName)
@@ -347,7 +362,7 @@ public struct MainWorkspaceView: View {
                                 .layoutPriority(1)
 
                             Text(entry.parentHint)
-                                .font(.system(size: 10))
+                                .font(.system(size: 10, design: .monospaced))
                                 .foregroundColor(.secondary.opacity(0.75))
                                 .lineLimit(1)
                                 .truncationMode(.head)
@@ -363,20 +378,28 @@ public struct MainWorkspaceView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .background(Color.white.opacity(0.03))
-                    .cornerRadius(5)
+                    .background(
+                        RoundedRectangle(cornerRadius: DarkroomTheme.radiusBadge)
+                            .fill(Color.white.opacity(0.03))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DarkroomTheme.radiusBadge)
+                            .stroke(DarkroomTheme.borderSubtle, lineWidth: 1)
+                    )
                     .help(entry.url.path)
                 }
             }
         }
         .padding(10)
         .frame(maxWidth: 400)
-        .background(Color.white.opacity(0.035))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        .background(
+            RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                .fill(DarkroomTheme.cardBg)
         )
-        .cornerRadius(8)
+        .overlay(
+            RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                .stroke(DarkroomTheme.borderHairline, lineWidth: 1)
+        )
     }
 
     private func previewCanvas(_ nsImage: NSImage) -> some View {
@@ -405,8 +428,8 @@ public struct MainWorkspaceView: View {
             .frame(width: size.width, height: size.height)
             .shadow(color: .black.opacity(0.65), radius: 16, x: 0, y: 6)
             .overlay(
-                RoundedRectangle(cornerRadius: 1)
-                    .stroke(isPickingAny ? Color.orange : Color.clear, lineWidth: 2)
+                Rectangle()
+                    .stroke(isPickingAny ? DarkroomTheme.amber : Color.clear, lineWidth: 2)
             )
             .overlay {
                 if viewModel.isCropping {
@@ -510,15 +533,22 @@ public struct MainWorkspaceView: View {
             .stroke(Color.white.opacity(0.95), lineWidth: 1.5)
             .allowsHitTesting(false)
 
-            // Live cropped pixel dimensions pill
+            // Live cropped pixel dimensions readout
             if let dims, rect.width >= 90 && rect.height >= 36 {
                 Text("\(dims.width) × \(dims.height) px")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundColor(.white)
+                    .monospacedDigit()
+                    .foregroundColor(DarkroomTheme.amber)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Color.black.opacity(0.72))
-                    .cornerRadius(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: DarkroomTheme.radiusBadge)
+                            .fill(Color.black.opacity(0.78))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DarkroomTheme.radiusBadge)
+                            .stroke(DarkroomTheme.amberBorder, lineWidth: 1)
+                    )
                     .position(x: rect.midX, y: max(rect.minY + 16, min(rect.maxY - 16, rect.minY + 18)))
                     .allowsHitTesting(false)
             }
@@ -542,9 +572,9 @@ public struct MainWorkspaceView: View {
     private func cropCornerHandle(_ handle: CropDragHandle, at point: CGPoint, imageSize: CGSize) -> some View {
         ZStack {
             Color.clear.frame(width: 24, height: 24)
-            RoundedRectangle(cornerRadius: 2.5)
+            RoundedRectangle(cornerRadius: 2)
                 .fill(Color.white)
-                .overlay(RoundedRectangle(cornerRadius: 2.5).stroke(Color.orange, lineWidth: 1.5))
+                .overlay(RoundedRectangle(cornerRadius: 2).stroke(DarkroomTheme.amber, lineWidth: 1.5))
                 .frame(width: 11, height: 11)
                 .shadow(color: .black.opacity(0.6), radius: 2)
         }
@@ -564,8 +594,9 @@ public struct MainWorkspaceView: View {
     private func cropEdgeHandle(_ handle: CropDragHandle, at point: CGPoint, horizontal: Bool, imageSize: CGSize) -> some View {
         ZStack {
             Color.clear.frame(width: 24, height: 24)
-            Capsule()
+            RoundedRectangle(cornerRadius: 1.5)
                 .fill(Color.white.opacity(0.95))
+                .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(Color.black.opacity(0.45), lineWidth: 0.75))
                 .frame(width: horizontal ? 22 : 5, height: horizontal ? 5 : 22)
                 .shadow(color: .black.opacity(0.6), radius: 2)
         }
@@ -587,32 +618,51 @@ public struct MainWorkspaceView: View {
             HStack(alignment: .top) {
                 if viewModel.isPickingFilmBase {
                     Label("Click the unexposed film border (rebate) to sample the base · Esc to cancel", systemImage: "eyedropper.halffull")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 12)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .padding(.horizontal, 11)
                         .padding(.vertical, 6)
-                        .background(Color.orange)
+                        .background(
+                            RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                                .fill(DarkroomTheme.amber)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                                .stroke(Color.black.opacity(0.25), lineWidth: 1)
+                        )
                         .foregroundColor(.black)
-                        .cornerRadius(6)
-                        .shadow(radius: 6)
+                        .shadow(color: .black.opacity(0.45), radius: 6, y: 2)
                         .allowsHitTesting(false)
                 } else if viewModel.isPickingNeutral {
                     Label("Click a white or grey surface to balance colour · Esc to cancel", systemImage: "eyedropper")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 12)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .padding(.horizontal, 11)
                         .padding(.vertical, 6)
-                        .background(Color.orange)
+                        .background(
+                            RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                                .fill(DarkroomTheme.amber)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                                .stroke(Color.black.opacity(0.25), lineWidth: 1)
+                        )
                         .foregroundColor(.black)
-                        .cornerRadius(6)
-                        .shadow(radius: 6)
+                        .shadow(color: .black.opacity(0.45), radius: 6, y: 2)
                         .allowsHitTesting(false)
-                } else if hasItems && (viewModel.holdingBeforePreview || viewModel.selectedItem?.recipe.isConverted == false) {
+                } else if isViewingNegative {
                     Label("ORIGINAL NEGATIVE SCAN", systemImage: "film")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .tracking(0.5)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(Color.purple.opacity(0.9))
-                        .foregroundColor(.white)
-                        .cornerRadius(6)
+                        .background(
+                            RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                                .fill(Color(red: 0.12, green: 0.08, blue: 0.05).opacity(0.92))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                                .stroke(DarkroomTheme.amber.opacity(0.75), lineWidth: 1)
+                        )
+                        .foregroundColor(DarkroomTheme.amber)
                         .allowsHitTesting(false)
                 }
                 Spacer()
@@ -623,21 +673,28 @@ public struct MainWorkspaceView: View {
                         || abs(viewModel.zoomScale - 2.0) < 0.001
                     HStack(spacing: 6) {
                         zoomButton("Fit", 1.0)
-                        Text("•").foregroundColor(.secondary)
+                        Text("·").foregroundColor(.secondary)
                         zoomButton("150%", 1.5)
-                        Text("•").foregroundColor(.secondary)
+                        Text("·").foregroundColor(.secondary)
                         zoomButton("200%", 2.0)
                         if !isPreset {
-                            Text("•").foregroundColor(.secondary)
+                            Text("·").foregroundColor(.secondary)
                             Text("\(Int(round(viewModel.zoomScale * 100)))%")
                                 .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(.orange)
+                                .monospacedDigit()
+                                .foregroundColor(DarkroomTheme.amber)
                         }
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 5)
-                    .background(Color.black.opacity(0.65))
-                    .cornerRadius(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                            .fill(Color.black.opacity(0.72))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                            .stroke(DarkroomTheme.borderHairline, lineWidth: 1)
+                    )
                 }
             }
             .padding(12)
@@ -651,20 +708,40 @@ public struct MainWorkspaceView: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(Color.black.opacity(0.65))
-                    .cornerRadius(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                            .fill(Color.black.opacity(0.72))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                            .stroke(DarkroomTheme.borderHairline, lineWidth: 1)
+                    )
                     .allowsHitTesting(false)
                 }
                 Spacer()
                 if let item = viewModel.selectedItem, viewModel.items.count > 1 {
-                    Text("Frame \(viewModel.frameNumber(of: item)) of \(viewModel.items.count)")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.55))
-                        .cornerRadius(5)
-                        .allowsHitTesting(false)
+                    let frameIdx = viewModel.frameNumber(of: item)
+                    HStack(spacing: 6) {
+                        Text(String(format: "%02dA", frameIdx))
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundColor(DarkroomTheme.amber)
+                        Text("Frame \(frameIdx) of \(viewModel.items.count)")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                            .fill(Color.black.opacity(0.68))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                            .stroke(DarkroomTheme.borderHairline, lineWidth: 1)
+                    )
+                    .allowsHitTesting(false)
                 }
             }
             .padding(12)
@@ -675,21 +752,25 @@ public struct MainWorkspaceView: View {
         let active = abs(viewModel.zoomScale - scale) < 0.001
         return Button(title) { viewModel.zoomScale = scale }
             .buttonStyle(.plain)
-            .font(.system(size: 11, weight: active ? .bold : .regular))
-            .foregroundColor(active ? .orange : .secondary)
+            .font(.system(size: 11, weight: active ? .bold : .regular, design: .monospaced))
+            .monospacedDigit()
+            .foregroundColor(active ? DarkroomTheme.amber : .secondary)
     }
 
     private var filmstrip: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Label("ROLL (\(viewModel.items.count))", systemImage: "film")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
+                    .tracking(0.5)
                     .foregroundColor(.secondary)
 
                 if viewModel.multiSelectionCount > 1 {
-                    Text("• \(viewModel.multiSelectionCount) selected")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(.orange)
+                    Text("· \(viewModel.multiSelectionCount) selected")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundColor(DarkroomTheme.amber)
                     Button("Clear Selection") {
                         viewModel.clearMultiSelection()
                     }
@@ -700,7 +781,7 @@ public struct MainWorkspaceView: View {
                 Spacer()
 
                 if viewModel.multiSelectionCount <= 1 {
-                    Text("⌘/⇧-click to select several • right-click for options")
+                    Text("⌘/⇧-click to select several · right-click for options")
                         .font(.system(size: 10))
                         .foregroundColor(.secondary.opacity(0.7))
                         .lineLimit(1)
@@ -718,7 +799,7 @@ public struct MainWorkspaceView: View {
 
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: true) {
-                    LazyHStack(spacing: 12) {
+                    LazyHStack(spacing: 10) {
                         ForEach(Array(viewModel.items.enumerated()), id: \.element.id) { index, item in
                             FilmstripCard(
                                 item: item,
@@ -742,8 +823,8 @@ public struct MainWorkspaceView: View {
                 }
             }
         }
-        .frame(height: 132)
-        .background(Color(red: 0.10, green: 0.10, blue: 0.11))
+        .frame(height: 146)
+        .background(DarkroomTheme.chromeBg)
     }
 
     @ViewBuilder
@@ -771,11 +852,11 @@ public struct MainWorkspaceView: View {
         }
     }
 
-    // MARK: - Simplified Right-Hand Editing Panel
+    // MARK: - Right-Hand Darkroom Inspector
     private var rightInspector: some View {
         ScrollView {
             if let item = viewModel.selectedItem {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     HistogramView(
                         histogram: viewModel.currentHistogram,
                         stats: viewModel.activeStats(for: item),
@@ -785,11 +866,22 @@ public struct MainWorkspaceView: View {
                     if viewModel.multiSelectionCount > 1 {
                         Label("\(viewModel.multiSelectionCount) frames selected · edits apply to \(item.title); Sync or ⇧⌘V copies them to the selection", systemImage: "square.stack.3d.down.right")
                             .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(.orange)
+                            .foregroundColor(DarkroomTheme.amber)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                                    .fill(DarkroomTheme.amberSoft)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: DarkroomTheme.radiusControl)
+                                    .stroke(DarkroomTheme.amberBorder, lineWidth: 1)
+                            )
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
                         conversionSection(item)
                         toneSection(item)
                         colorSection(item)
@@ -801,7 +893,7 @@ public struct MainWorkspaceView: View {
                 }
                 .padding(12)
             } else {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     HistogramView(histogram: .empty, stats: ChannelDensityStats(), hasCustomBase: false)
                         .opacity(0.4)
                     Text("Import negatives to start. Adjustments, export and film metadata settings appear here.")
@@ -814,7 +906,7 @@ public struct MainWorkspaceView: View {
                 .padding(12)
             }
         }
-        .background(Color(red: 0.12, green: 0.12, blue: 0.14))
+        .background(DarkroomTheme.panelBg)
     }
 
     private func conversionSection(_ item: FilmItem) -> some View {
@@ -835,15 +927,14 @@ public struct MainWorkspaceView: View {
                             .font(.system(size: 12, weight: .bold))
                     }
                     .toggleStyle(.switch)
-                    .tint(.orange)
+                    .tint(DarkroomTheme.teal)
 
                     Spacer()
 
                     Button("Reset Sliders") {
                         viewModel.updateRecipe(for: itemID) { $0.resetAdjustments() }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(DarkroomButtonStyle(role: .neutral, compact: true))
                     .help("Reset all tone and colour sliders of this frame (⇧⌘R)")
                 }
 
@@ -858,7 +949,7 @@ public struct MainWorkspaceView: View {
                         }
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .tint(.blue)
+                        .tint(DarkroomTheme.teal)
                         .disabled(viewModel.items.count < 2 && !viewModel.useRollAnalysis)
 
                         Spacer()
@@ -866,15 +957,16 @@ public struct MainWorkspaceView: View {
                         if viewModel.useRollAnalysis && viewModel.rollAnalysis.frameCount >= 2 {
                             Text("\(viewModel.rollAnalysis.frameCount) frames")
                                 .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                                .foregroundColor(.blue)
+                                .monospacedDigit()
+                                .foregroundColor(DarkroomTheme.teal)
                         } else if viewModel.items.count < 2 {
                             Text("2+ frames")
-                                .font(.system(size: 9))
+                                .font(.system(size: 9, design: .monospaced))
                                 .foregroundColor(.secondary)
                         }
                     }
                     Text("Lock consistent colour balance across the roll; keeps per-frame exposure")
-                        .font(.system(size: 9))
+                        .font(.system(size: 9.5))
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -893,12 +985,13 @@ public struct MainWorkspaceView: View {
                                 viewModel.updateRecipe(for: itemID) { $0.conversionModel = mode }
                             }) {
                                 Text(mode.displayName)
-                                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
-                                    .frame(maxWidth: .infinity)
+                                    .lineLimit(1)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .tint(selected ? .orange : .secondary)
+                            .buttonStyle(DarkroomButtonStyle(
+                                role: selected ? .amberActive : .neutral,
+                                compact: true,
+                                fillWidth: true
+                            ))
                             .help(mode.subtitle)
                         }
                     }
@@ -913,11 +1006,10 @@ public struct MainWorkspaceView: View {
                     HStack {
                         Label("Reference fit active", systemImage: "checkmark.seal.fill")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(.green)
+                            .foregroundColor(DarkroomTheme.teal)
                         Spacer()
                         Button("Clear") { viewModel.clearFittedReference() }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .buttonStyle(DarkroomButtonStyle(role: .neutral, compact: true))
                     }
                 }
 
@@ -931,7 +1023,8 @@ public struct MainWorkspaceView: View {
                         Spacer()
                         Text(String(format: "%.2f", item.recipe.refExponent))
                             .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .foregroundColor(abs(item.recipe.refExponent - 1.0) > 0.01 ? .orange : .secondary)
+                            .monospacedDigit()
+                            .foregroundColor(abs(item.recipe.refExponent - 1.0) > 0.01 ? DarkroomTheme.amber : .secondary)
                     }
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) {
@@ -943,8 +1036,8 @@ public struct MainWorkspaceView: View {
                         .controlSize(.small)
                 }
             }
-            .padding(6)
         }
+        .groupBoxStyle(DarkroomCardStyle())
     }
 
     private func toneSection(_ item: FilmItem) -> some View {
@@ -958,8 +1051,8 @@ public struct MainWorkspaceView: View {
                 basicSlider(label: "Blacks", value: recipeBinding(for: id, \.blacks, key: "blacks"))
                 basicSlider(label: "Sharpness", value: recipeBinding(for: id, \.sharpness, key: "sharpness"))
             }
-            .padding(6)
         }
+        .groupBoxStyle(DarkroomCardStyle())
     }
 
     private func colorSection(_ item: FilmItem) -> some View {
@@ -973,11 +1066,11 @@ public struct MainWorkspaceView: View {
                             viewModel.isPickingNeutral ? "Click Neutral…" : "Pick Neutral",
                             systemImage: "eyedropper"
                         )
-                        .font(.system(size: 11, weight: .medium))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .tint(viewModel.isPickingNeutral ? .orange : .secondary)
+                    .buttonStyle(DarkroomButtonStyle(
+                        role: viewModel.isPickingNeutral ? .amberActive : .neutral,
+                        compact: true
+                    ))
                     .disabled(isBW)
                     .help("Click a white or grey surface in the photo to balance colour (W)")
 
@@ -1006,13 +1099,13 @@ public struct MainWorkspaceView: View {
                 )
                 basicSlider(label: "Saturation", value: recipeBinding(for: id, \.saturation, key: "saturation"))
             }
-            .padding(6)
         }
+        .groupBoxStyle(DarkroomCardStyle())
     }
 
     private func exportSection(_ item: FilmItem) -> some View {
         let outputFileName = "\(viewModel.exportBaseName(for: item)).\(viewModel.exportFileExtension)"
-        return GroupBox(label: sectionHeader("EXPORT", icon: "square.and.arrow.up")) {
+        return GroupBox(label: sectionHeader("EXPORT", icon: "square.and.arrow.up", accent: DarkroomTheme.teal)) {
             VStack(alignment: .leading, spacing: 10) {
                 formatPicker
 
@@ -1024,7 +1117,8 @@ public struct MainWorkspaceView: View {
                         Spacer()
                         Text("\(Int(viewModel.exportScalePercent))%")
                             .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .foregroundColor(.orange)
+                            .monospacedDigit()
+                            .foregroundColor(DarkroomTheme.amber)
                     }
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) {
@@ -1036,6 +1130,7 @@ public struct MainWorkspaceView: View {
 
                     Text(viewModel.estimatedExportMetaText(for: item))
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -1056,12 +1151,9 @@ public struct MainWorkspaceView: View {
 
                     Button(action: { viewModel.exportSelectedFrame() }) {
                         Label(viewModel.exportFormat.exportButtonTitle, systemImage: "square.and.arrow.up")
-                            .font(.system(size: 12, weight: .semibold))
                             .lineLimit(1)
-                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.orange)
+                    .buttonStyle(DarkroomButtonStyle(role: .tealProminent, fillWidth: true))
                     .disabled(viewModel.isExporting)
                     .help("Export the current frame as \(viewModel.exportFormat.pickerLabel) (⌘E)")
                 }
@@ -1085,20 +1177,20 @@ public struct MainWorkspaceView: View {
                     .help(folder.path)
                 }
             }
-            .padding(6)
         }
+        .groupBoxStyle(DarkroomCardStyle())
     }
 
     /// Export preferences shown before anything is imported
     private var exportPrefsOnly: some View {
-        GroupBox(label: sectionHeader("EXPORT", icon: "square.and.arrow.up")) {
+        GroupBox(label: sectionHeader("EXPORT", icon: "square.and.arrow.up", accent: DarkroomTheme.teal)) {
             VStack(alignment: .leading, spacing: 10) {
                 formatPicker
                 qualitySlider
                 filenameField
             }
-            .padding(6)
         }
+        .groupBoxStyle(DarkroomCardStyle())
     }
 
     private var formatPicker: some View {
@@ -1127,7 +1219,8 @@ public struct MainWorkspaceView: View {
                     Spacer()
                     Text("\(Int(viewModel.exportQualityPercent))%")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.orange)
+                        .monospacedDigit()
+                        .foregroundColor(DarkroomTheme.amber)
                 }
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) {
@@ -1181,8 +1274,8 @@ public struct MainWorkspaceView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { viewModel.showMetadataSection.toggle() }
             }
-            .padding(6)
         }
+        .groupBoxStyle(DarkroomCardStyle())
     }
 
     private func metadataField(_ label: String, _ placeholder: String, _ text: Binding<String>) -> some View {
@@ -1207,9 +1300,9 @@ public struct MainWorkspaceView: View {
                 activityView(activity, cancel: { viewModel.cancelExport() })
             }
             if viewModel.importActivity == nil && viewModel.exportActivity == nil {
-                Circle()
-                    .fill(Color.green)
-                    .frame(width: 7, height: 7)
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(isViewingNegative ? DarkroomTheme.amber : DarkroomTheme.teal)
+                    .frame(width: 6, height: 6)
             }
 
             Text(viewModel.statusBannerMessage)
@@ -1221,17 +1314,24 @@ public struct MainWorkspaceView: View {
             Spacer()
 
             if let item = viewModel.selectedItem {
-                Text("\(item.title) • \(item.fileFormatBadge) • \(item.dimensionsDescription)")
-                    .font(.system(size: 10))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: 360, alignment: .trailing)
+                HStack(spacing: 6) {
+                    Text(String(format: "%02dA", viewModel.frameNumber(of: item)))
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundColor(DarkroomTheme.amber)
+                    Text("\(item.title) · \(item.fileFormatBadge) · \(item.dimensionsDescription)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .frame(maxWidth: 380, alignment: .trailing)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
-        .background(Color(red: 0.09, green: 0.09, blue: 0.10))
+        .background(DarkroomTheme.chromeBg)
     }
 
     private func activityView(_ activity: BackgroundActivity, cancel: @escaping () -> Void) -> some View {
@@ -1239,9 +1339,10 @@ public struct MainWorkspaceView: View {
             ProgressView(value: activity.fraction)
                 .progressViewStyle(.linear)
                 .frame(width: 120)
-                .tint(activity.kind == .exporting ? .blue : .orange)
+                .tint(activity.kind == .exporting ? DarkroomTheme.teal : DarkroomTheme.amber)
             Text("\(activity.title) \(activity.completed)/\(activity.total)")
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
                 .foregroundColor(.primary.opacity(0.85))
             Button(action: cancel) {
                 Image(systemName: "xmark.circle.fill")
@@ -1273,13 +1374,14 @@ public struct MainWorkspaceView: View {
         )
     }
 
-    private func sectionHeader(_ title: String, icon: String) -> some View {
+    private func sectionHeader(_ title: String, icon: String, accent: Color = DarkroomTheme.amber) -> some View {
         HStack(spacing: 5) {
             Image(systemName: icon)
                 .font(.system(size: 10, weight: .bold))
-                .foregroundColor(.orange)
+                .foregroundColor(accent)
             Text(title)
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .tracking(0.5)
                 .foregroundColor(.secondary)
         }
     }
@@ -1293,7 +1395,8 @@ public struct MainWorkspaceView: View {
                 Spacer()
                 Text(abs(value.wrappedValue) < 0.5 ? "0" : String(format: "%+.0f", value.wrappedValue))
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundColor(abs(value.wrappedValue) > 0.4 ? .orange : .secondary)
+                    .monospacedDigit()
+                    .foregroundColor(abs(value.wrappedValue) > 0.4 ? DarkroomTheme.amber : .secondary)
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
@@ -1320,7 +1423,8 @@ public struct MainWorkspaceView: View {
                 Spacer()
                 Text(abs(value.wrappedValue) < 0.5 ? "0" : String(format: "%+.0f", value.wrappedValue))
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundColor(abs(value.wrappedValue) > 0.4 ? .orange : .secondary)
+                    .monospacedDigit()
+                    .foregroundColor(abs(value.wrappedValue) > 0.4 ? DarkroomTheme.amber : .secondary)
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
@@ -1334,8 +1438,12 @@ public struct MainWorkspaceView: View {
                     startPoint: .leading,
                     endPoint: .trailing
                 )
-                .frame(height: 6)
-                .cornerRadius(3)
+                .frame(height: 5)
+                .clipShape(RoundedRectangle(cornerRadius: 2))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 2)
+                        .stroke(Color.white.opacity(0.10), lineWidth: 0.75)
+                )
 
                 Slider(value: value, in: -100...100)
                     .controlSize(.small)
@@ -1354,58 +1462,78 @@ public struct MainWorkspaceView: View {
     }
 }
 
-/// One filmstrip thumbnail. Observes its own FilmItem so background thumbnail updates redraw just this card.
+/// One filmstrip thumbnail with Kodak-style dark rebate top bar & crisp rectangular selection outline.
+/// Observes its own FilmItem so background thumbnail updates redraw just this card.
 struct FilmstripCard: View {
     @ObservedObject var item: FilmItem
     let frameNumber: Int
     let isPrimary: Bool
     let isSelected: Bool
 
+    private var rebateCode: String {
+        String(format: "%02dA", frameNumber)
+    }
+
     var body: some View {
         VStack(spacing: 4) {
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(Color.black)
-                    .frame(width: 120, height: 78)
+            VStack(spacing: 0) {
+                // Dark film rebate stencil top bar
+                HStack(spacing: 4) {
+                    Text(rebateCode)
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .tracking(0.6)
+                        .foregroundColor(isPrimary ? DarkroomTheme.amber : DarkroomTheme.amber.opacity(0.84))
 
-                if let thumb = item.thumbnail {
-                    Image(nsImage: thumb)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: 120, height: 78)
-                        .clipped()
-                        .cornerRadius(5)
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
-                        .frame(width: 120, height: 78)
-                }
+                    Spacer(minLength: 2)
 
-                HStack(spacing: 3) {
-                    Text("#\(frameNumber)")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(Color.black.opacity(0.75))
-                        .foregroundColor(.orange)
-                        .cornerRadius(3)
-                    Spacer()
-                    if isEdited {
-                        Circle()
-                            .fill(Color.orange)
-                            .frame(width: 6, height: 6)
-                            .padding(3)
-                            .background(Color.black.opacity(0.6))
-                            .clipShape(Circle())
+                    if !item.recipe.isConverted {
+                        Text("NEG")
+                            .font(.system(size: 8, weight: .bold, design: .monospaced))
+                            .foregroundColor(DarkroomTheme.amber)
+                            .help("Showing original negative")
+                    } else if isEdited {
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(DarkroomTheme.amber)
+                            .frame(width: 5, height: 5)
                             .help("Edited")
+                    } else {
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(DarkroomTheme.teal.opacity(0.85))
+                            .frame(width: 5, height: 5)
+                            .help("Converted positive")
                     }
                 }
-                .padding(4)
-                .frame(width: 120)
+                .padding(.horizontal, 6)
+                .frame(width: 124, height: 18)
+                .background(Color(red: 0.04, green: 0.04, blue: 0.048))
+                .overlay(
+                    Rectangle()
+                        .fill(Color.white.opacity(0.08))
+                        .frame(height: 0.5),
+                    alignment: .bottom
+                )
+
+                // Flush rectangular preview image
+                ZStack {
+                    Color.black
+                    if let thumb = item.thumbnail {
+                        Image(nsImage: thumb)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 124, height: 74)
+                            .clipped()
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+                .frame(width: 124, height: 74)
             }
+            .clipShape(RoundedRectangle(cornerRadius: DarkroomTheme.radiusBadge))
             .overlay(
-                RoundedRectangle(cornerRadius: 5)
-                    .stroke(borderColor, lineWidth: isPrimary ? 2.5 : (isSelected ? 2 : 1))
+                RoundedRectangle(cornerRadius: DarkroomTheme.radiusBadge)
+                    .stroke(borderColor, lineWidth: isPrimary ? 2 : (isSelected ? 1.5 : 1))
             )
 
             Text(item.title)
@@ -1413,16 +1541,16 @@ struct FilmstripCard: View {
                 .foregroundColor(isSelected ? .white : .secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(width: 120)
+                .frame(width: 124)
                 .help(item.title)
         }
         .contentShape(Rectangle())
     }
 
     private var borderColor: Color {
-        if isPrimary { return .orange }
-        if isSelected { return Color.orange.opacity(0.5) }
-        return Color.white.opacity(0.15)
+        if isPrimary { return DarkroomTheme.amber }
+        if isSelected { return DarkroomTheme.amber.opacity(0.55) }
+        return Color.white.opacity(0.14)
     }
 
     private var isEdited: Bool {

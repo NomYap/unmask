@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Unmask · Free Film Negative Converter</title>
   <meta name="description" content="Turn camera-scanned film negatives (RAW, TIFF, or JPEG) into natural positives, right in your browser. Convert a single frame or a whole roll. Nothing is uploaded. Free and open source." />
-  <meta name="theme-color" content="#FAF8F4" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#111113" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#F3F3F5" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0A0A0C" media="(prefers-color-scheme: dark)" />
   <link rel="canonical" href="https://unmaskfilm.com/" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="llms-txt" href="/llms.txt" />
@@ -34,7 +34,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
 
   <!-- Self-hosted Latin WOFF2 typography declared in styles.css (zero third-party requests) -->
-  <link rel="stylesheet" href="./styles.css?v=0.3.5" />
+  <link rel="stylesheet" href="./styles.css?v=0.3.6" />
 
   <script type="application/ld+json">
   {
@@ -49,7 +49,7 @@
     "license": "https://www.gnu.org/licenses/gpl-3.0.en.html",
     "applicationCategory": "PhotographyApplication",
     "operatingSystem": "Web Browser (Windows, Linux, macOS), macOS 14.0+ (Apple Silicon)",
-    "softwareVersion": "0.3.5",
+    "softwareVersion": "0.3.6",
     "isAccessibleForFree": true,
     "offers": {
       "@type": "Offer",
@@ -114,7 +114,7 @@
     <section class="intro" aria-labelledby="hero-heading">
       <div class="wrap wrap-wide intro-inner">
         <div class="intro-copy">
-          <p class="intro-eyebrow">Private · Runs in your browser · Free &amp; open source</p>
+          <p class="intro-eyebrow">Local darkroom · Zero uploads · Free &amp; open source</p>
           <h1 id="hero-heading">Turn film negatives into positives, right in your browser.</h1>
           <p class="intro-sub">
             Drop in a scan of your negatives and see the photo in seconds. Everything happens on your computer, so nothing is ever uploaded.
@@ -703,10 +703,13 @@
 
   <div class="sr-only" role="status" aria-live="polite" id="liveAnnounce"></div>
 
-  <!-- Unmask local GPU + on-demand Camera RAW engine (deferred, zero uploads) -->
-  <script src="./converter.js?v=0.3.5" defer></script>
-  <script src="./encoders.js?v=0.3.5" defer></script>
-  <script src="./raw-decoder.js?v=0.3.5" defer></script>
-  <script src="./app.js?v=0.3.5" defer></script>
+  <!-- Unmask local GPU + on-demand Camera RAW engine & modular Web Studio (deferred, zero uploads) -->
+  <script src="./converter.js?v=0.3.6" defer></script>
+  <script src="./encoders.js?v=0.3.6" defer></script>
+  <script src="./raw-decoder.js?v=0.3.6" defer></script>
+  <script src="./app-state.js?v=0.3.6" defer></script>
+  <script src="./app-viewport.js?v=0.3.6" defer></script>
+  <script src="./app-export.js?v=0.3.6" defer></script>
+  <script src="./app.js?v=0.3.6" defer></script>
 </body>
 </html>
