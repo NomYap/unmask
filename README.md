@@ -1,20 +1,66 @@
-# Unmask
+<div align="center">
 
-**Turn film negatives into natural positives, right in your browser.**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.jpg">
+  <img src="docs/images/hero-light.jpg" width="900" alt="Unmask film negative converter running locally in the browser with a converted 35mm Barbican Conservatory frame, live RGB histogram, and amber filmstrip rebate frames.">
+</picture>
 
-Unmask is a free, open-source film negative converter for camera-scanned colour (C-41) and black-and-white film. Everything runs locally on your computer with zero uploads, no accounts, no watermarks, and no subscriptions.
+<br><br>
 
-- **Use in your browser (Windows, Linux & Mac):** [unmaskfilm.com](https://unmaskfilm.com)
-- **Download the native Mac app (Apple Silicon, macOS 14+):** [Unmask-AppleSilicon.dmg](https://github.com/NomYap/unmask/releases/latest/download/Unmask-AppleSilicon.dmg) ([Release notes](https://github.com/NomYap/unmask/releases/latest))
+[![Open Browser Studio](https://img.shields.io/badge/Open_Browser_Studio-unmaskfilm.com-15747E?style=for-the-badge&labelColor=19191E)](https://unmaskfilm.com)
+[![Download Mac App](https://img.shields.io/badge/Download_Mac_App-v0.3.6_(.dmg)-C85E20?style=for-the-badge&labelColor=19191E)](https://github.com/NomYap/unmask/releases/latest/download/Unmask-AppleSilicon.dmg)
+
+[![License: GPLv3](https://img.shields.io/badge/license-GPLv3-15747E?style=flat-square&labelColor=19191E)](LICENSE)
+[![Engine](https://img.shields.io/badge/engine-WebGL2_%C2%B7_Metal-C85E20?style=flat-square&labelColor=19191E)](#browser-studio-vs-native-mac-app)
+[![macOS 14+](https://img.shields.io/badge/macOS-14%2B_Apple_Silicon-15747E?style=flat-square&labelColor=19191E)](#installing-on-macos)
+[![Privacy](https://img.shields.io/badge/privacy-100%25_Local_%C2%B7_Zero_Uploads-C85E20?style=flat-square&labelColor=19191E)](#what-it-does)
+
+<sub>Turn camera-scanned colour (C-41) and black-and-white film negatives into natural positives.<br>100% local, free, and open source. No Lightroom, no accounts, no uploads.</sub>
+
+</div>
 
 ---
 
-## Why Unmask
+## See it
 
-- **100% local and private:** Opening a file reads it straight from your drive, the same way a desktop app does. Turn off Wi-Fi and Unmask keeps working.
-- **Natural first-pass conversions:** Built around Rec.2020 film-density inversion with automatic film-base black anchoring, smooth highlight rolloff, and three calibrated modes (**Colour**, **Soft**, and **B&W**).
-- **Whole-roll workflow:** Match colour across a roll with **Roll Analysis**, crop one frame or apply a crop across the roll, inspect sharpness at `100%` / `200%`, snap tricky indoor casts neutral in one click with **Pick Neutral**, and batch export to a folder or `.zip`.
-- **Archival exports with film details:** Save full-resolution **JPEG**, lossless **PNG**, or **16-bit TIFF** (with sRGB ICC profile) with your film stock, ISO, analog camera, lens, and notes embedded in EXIF/TIFF metadata.
+<img src="docs/images/modes-strip.jpg" width="900" alt="One 35mm film negative shown across four panels: 01A Original Negative, 02A Colour, 03A Soft, and 04A Black and White.">
+
+<sub>One real 35mm scan across all three modes, converted in one click. Browser Studio and the Mac app run the exact same colour engine.</sub>
+
+---
+
+## What it does
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <h3>100% local and private</h3>
+      Files open straight from your drive. Turn off Wi-Fi and Unmask keeps working. Zero uploads, zero trackers, zero watermarks.
+    </td>
+    <td width="33%" valign="top">
+      <h3>Natural first-pass colour</h3>
+      Automatic film-base black anchoring and smooth highlight rolloff across three calibrated looks: <b>Colour</b>, <b>Soft</b>, and silver-gelatin <b>B&amp;W</b>.
+    </td>
+    <td width="33%" valign="top">
+      <h3>Built for whole rolls</h3>
+      Match colour across frames with <b>Roll Analysis</b>, crop once with <b>Apply to Roll</b>, inspect grain at 100% or 200%, and snap casts neutral in one click (<code>W</code>).
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <h3>Camera RAW and scanner TIFF</h3>
+      Nikon NEF, Canon CR3/CR2, Sony ARW, Fuji RAF, DNG, 16-bit VueScan and SilverFast TIFFs, JPEG, PNG, and WebP (plus HEIC on Mac).
+    </td>
+    <td width="33%" valign="top">
+      <h3>Archival exports</h3>
+      Save full-resolution <b>JPEG</b>, lossless <b>PNG</b>, or <b>16-bit TIFF</b> (sRGB ICC) with film stock, ISO, camera, lens, and notes in EXIF/IPTC.
+    </td>
+    <td width="33%" valign="top">
+      <h3>Fast native Mac app</h3>
+      Optional Apple Silicon app exports 24 MP RAWs in ~0.35 s, writes multi-GB TIFF rolls straight to disk, zooms to 400%, and remembers your edits.
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -25,24 +71,24 @@ Both clients share the exact same colour science, non-destructive crop, Roll Ana
 | | Browser Studio ([unmaskfilm.com](https://unmaskfilm.com)) | Native Mac App (`Unmask.app`) |
 |---|---|---|
 | **Platform** | Windows, Linux & any Mac (zero install, works offline) | Apple Silicon Macs (`macOS 14+`, M1 to M4) |
-| **RAW export speed** | ~4 s per 24 MP RAW (WebAssembly) | ~0.35 s per 24 MP RAW (Apple Silicon Metal) |
-| **Large rolls** | Batch save to folder (Chrome/Edge) or streaming `.zip` | Multi-GB 36-frame 16-bit TIFF rolls straight to disk |
+| **24 MP RAW export** | ~4 s (WebAssembly) | ~0.35 s (Apple Silicon Metal) |
+| **Large rolls** | Save to folder (Chrome/Edge) or streaming `.zip` | Multi-GB 36-frame 16-bit TIFF rolls straight to disk |
 | **Saved edits** | Session-based | Automatic per-photo memory, **Finder Open With…**, Recent Rolls |
 | **Zoom & scanner files** | `Fit / 100% / 200%` Focus Loupe + sRGB scanner TIFFs | Up to `400%` zoom + wide-gamut VueScan/SilverFast TIFFs & HEIC |
 
 ---
 
-## Supported File Formats
+## Supported Formats
 
 - **Camera RAW:** Nikon (`NEF`, `NRW`), Canon (`CR3`, `CR2`), Sony (`ARW`), Fujifilm (`RAF`), `DNG`, Olympus (`ORF`), Panasonic (`RW2`), Pentax (`PEF`), Leica (`RWL`), Hasselblad (`3FR`, `FFF`), Phase One (`IIQ`), Sigma (`X3F`), Samsung (`SRW`), Epson (`ERF`), Leaf (`MOS`).
-- **Scanner & Standard Images:** 16-bit and 8-bit `TIFF` (uncompressed, LZW, Deflate from VueScan, SilverFast, Epson Scan, Lightroom), `JPEG`, `PNG`, `WebP` (plus `HEIC` in the Mac app).
+- **Scanner & Standard Images:** 16-bit and 8-bit `TIFF` (uncompressed, LZW, Deflate), `JPEG`, `PNG`, `WebP` (plus `HEIC` on macOS).
 
 ---
 
 ## Installing on macOS
 
-1. Download [Unmask-AppleSilicon.dmg](https://github.com/NomYap/unmask/releases/latest/download/Unmask-AppleSilicon.dmg) and drag `Unmask.app` into `/Applications`.
-2. Because Unmask is free and not notarised through a paid Apple Developer account, macOS blocks the first launch. Open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
+1. Download [Unmask-AppleSilicon.dmg](https://github.com/NomYap/unmask/releases/latest/download/Unmask-AppleSilicon.dmg), open it, and drag `Unmask.app` into `/Applications`.
+2. Because Unmask is free and not notarised through a paid Apple Developer account, macOS blocks the first launch. Open it once, then go to **System Settings -> Privacy & Security** and click **Open Anyway**.
 3. Alternatively, run this once in Terminal:
 
 ```zsh

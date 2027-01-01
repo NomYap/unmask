@@ -1269,8 +1269,8 @@ body.studio-fullscreen-lock {
 
 .crop-box {
   position: absolute;
-  border: 1.5px solid rgba(244, 244, 246, 0.94);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  border: 1.5px solid #FFFFFF;
+  box-shadow: 0 0 0 1px rgba(10, 10, 12, 0.88), inset 0 0 0 1px rgba(10, 10, 12, 0.52);
   cursor: move;
   touch-action: none;
 }
@@ -1284,7 +1284,8 @@ body.studio-fullscreen-lock {
 .crop-grid-v,
 .crop-grid-h {
   position: absolute;
-  background: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.36);
+  box-shadow: 0 0 0 0.5px rgba(10, 10, 12, 0.45);
 }
 
 .crop-grid-v {
@@ -1307,63 +1308,100 @@ body.studio-fullscreen-lock {
 
 .crop-handle {
   position: absolute;
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   z-index: 3;
   touch-action: none;
 }
 
+.crop-handle::before,
 .crop-handle::after {
   content: "";
   position: absolute;
-  background: #F4F4F6;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
 }
 
-.crop-handle-nw { top: -10px; left: -10px; cursor: nwse-resize; }
-.crop-handle-ne { top: -10px; right: -10px; cursor: nesw-resize; }
-.crop-handle-sw { bottom: -10px; left: -10px; cursor: nesw-resize; }
-.crop-handle-se { bottom: -10px; right: -10px; cursor: nwse-resize; }
+.crop-handle::after {
+  background: #F08B45;
+  outline: 1.5px solid rgba(10, 10, 12, 0.92);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+}
 
-.crop-handle-nw::after,
-.crop-handle-ne::after,
-.crop-handle-sw::after,
-.crop-handle-se::after {
-  width: 12px;
-  height: 12px;
+.crop-handle-nw { top: -11px; left: -11px; cursor: nwse-resize; }
+.crop-handle-ne { top: -11px; right: -11px; cursor: nesw-resize; }
+.crop-handle-sw { bottom: -11px; left: -11px; cursor: nesw-resize; }
+.crop-handle-se { bottom: -11px; right: -11px; cursor: nwse-resize; }
+
+/* Dark outer L-bracket halo ensures crisp visibility against pure white borders */
+.crop-handle-nw::before,
+.crop-handle-ne::before,
+.crop-handle-sw::before,
+.crop-handle-se::before {
+  width: 16px;
+  height: 16px;
   background: transparent;
-  box-shadow: none;
-  border-color: #F4F4F6;
+  border-color: rgba(10, 10, 12, 0.94);
   border-style: solid;
   border-width: 0;
 }
 
-.crop-handle-nw::after { top: 8px; left: 8px; border-top-width: 3px; border-left-width: 3px; }
-.crop-handle-ne::after { top: 8px; right: 8px; border-top-width: 3px; border-right-width: 3px; }
-.crop-handle-sw::after { bottom: 8px; left: 8px; border-bottom-width: 3px; border-left-width: 3px; }
-.crop-handle-se::after { bottom: 8px; right: 8px; border-bottom-width: 3px; border-right-width: 3px; }
+.crop-handle-nw::before { top: 7px; left: 7px; border-top-width: 6px; border-left-width: 6px; }
+.crop-handle-ne::before { top: 7px; right: 7px; border-top-width: 6px; border-right-width: 6px; }
+.crop-handle-sw::before { bottom: 7px; left: 7px; border-bottom-width: 6px; border-left-width: 6px; }
+.crop-handle-se::before { bottom: 7px; right: 7px; border-bottom-width: 6px; border-right-width: 6px; }
 
-.crop-handle-n { top: -11px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
-.crop-handle-s { bottom: -11px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
-.crop-handle-w { left: -11px; top: 50%; transform: translateY(-50%); cursor: ew-resize; }
-.crop-handle-e { right: -11px; top: 50%; transform: translateY(-50%); cursor: ew-resize; }
+/* High-contrast Kodak-amber L-bracket nested inside the dark halo */
+.crop-handle-nw::after,
+.crop-handle-ne::after,
+.crop-handle-sw::after,
+.crop-handle-se::after {
+  width: 14px;
+  height: 14px;
+  background: transparent;
+  outline: none;
+  box-shadow: none;
+  border-color: #F08B45;
+  border-style: solid;
+  border-width: 0;
+}
+
+.crop-handle-nw::after { top: 8.5px; left: 8.5px; border-top-width: 3px; border-left-width: 3px; }
+.crop-handle-ne::after { top: 8.5px; right: 8.5px; border-top-width: 3px; border-right-width: 3px; }
+.crop-handle-sw::after { bottom: 8.5px; left: 8.5px; border-bottom-width: 3px; border-left-width: 3px; }
+.crop-handle-se::after { bottom: 8.5px; right: 8.5px; border-bottom-width: 3px; border-right-width: 3px; }
+
+.crop-handle:hover::after {
+  border-color: #FFFFFF;
+}
+
+.crop-handle-n { top: -12px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+.crop-handle-s { bottom: -12px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+.crop-handle-w { left: -12px; top: 50%; transform: translateY(-50%); cursor: ew-resize; }
+.crop-handle-e { right: -12px; top: 50%; transform: translateY(-50%); cursor: ew-resize; }
 
 .crop-handle-n::after,
 .crop-handle-s::after {
-  width: 20px;
-  height: 3px;
+  width: 22px;
+  height: 3.5px;
   left: 2px;
-  top: 10px;
+  top: 11px;
   border-radius: 1px;
 }
 
 .crop-handle-w::after,
 .crop-handle-e::after {
-  width: 3px;
-  height: 20px;
+  width: 3.5px;
+  height: 22px;
   top: 2px;
-  left: 10px;
+  left: 11px;
   border-radius: 1px;
+}
+
+.crop-handle-n:hover::after,
+.crop-handle-s:hover::after,
+.crop-handle-w:hover::after,
+.crop-handle-e:hover::after {
+  background: #FFFFFF;
 }
 
 /* Machined Stage Overlays (Boxy Hardware Badges, Zero Curved Pills) */
