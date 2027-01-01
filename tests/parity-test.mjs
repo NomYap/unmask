@@ -885,7 +885,7 @@ test("Clean-room hygiene: zero legacy external-converter identifiers across repo
   assert.deepEqual(hits, [], `Unexpected legacy external-converter references:\n${hits.join("\n")}`);
 });
 
-test("v0.3.4 regressions: ISO 400/27deg parsing, $ template safety, Flip+Rotate crop parity & orientation-aware Apply to Roll", async () => {
+test("Export & geometry regressions: ISO 400/27deg parsing, $ template safety, Flip+Rotate crop parity & orientation-aware Apply to Roll", async () => {
   const { C, E } = loadWebModules();
 
   // 1. ISO notation parsing ("400/27°" and "400 pushed 1600" must extract 400, not 40027 or undefined)
@@ -976,7 +976,7 @@ test("v0.3.4 regressions: ISO 400/27deg parsing, $ template safety, Flip+Rotate 
   }
 });
 
-test("v0.3.5 Pick Neutral solver: neutralizes cyan cast, rejects dark/bright/B&W, and sampleSourcePatchMedian ignores dust outliers", () => {
+test("Pick Neutral solver: neutralizes cyan cast, rejects dark/bright/B&W, and sampleSourcePatchMedian ignores dust outliers", () => {
   const { C } = loadWebModules();
   assert.equal(typeof C.solveNeutralWhiteBalance, "function", "solveNeutralWhiteBalance must be exported");
   assert.equal(typeof C.sampleSourcePatchMedian, "function", "sampleSourcePatchMedian must be exported");

@@ -1466,7 +1466,7 @@ public final class MetalFilmProcessor {
             outLin = applyHighlightsShadows(outLin, hAdj, sAdj, srgbLuma);
             outLin = clamp(outLin, 0.0f, 1.0f);
         } else {
-            // Camera-agnostic Rec.2020 Working-Space Film Negative Inversion (v0.3.3):
+            // Camera-agnostic Rec.2020 Working-Space Film Negative Inversion:
             //   1. Linear sRGB -> Linear Rec.2020
             //   2. Per-channel power law normalised to frame (or roll) Rec.2020 transmittance median -> 1/24 midtone anchor
             //   3. Shared Dmin-aware soft-toe shadow floor subtraction (spanG-gated for flat pastel crops)

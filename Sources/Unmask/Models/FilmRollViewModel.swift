@@ -57,7 +57,7 @@ public struct RecentRollEntry: Identifiable, Equatable {
     }
 }
 
-/// Supported export formats (matching Web Studio v0.3.2).
+/// Supported export formats (matching Browser Studio).
 public enum ExportFormat: String, CaseIterable, Codable, Identifiable {
     case jpeg
     case tiff16
