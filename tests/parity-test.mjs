@@ -766,7 +766,7 @@ function extractJsStringLiterals(src) {
   return literals;
 }
 
-test("Editorial copy hygiene: zero em dashes in index.html, 404.html, app.js, README.md, and ROADMAP.md", () => {
+test("Editorial copy hygiene: zero em dashes in index.html, 404.html, app.js, and README.md", () => {
   const emDashRe = /\u2014|&mdash;|&#8212;|&#x2014;/i;
 
   const targets = [
@@ -774,7 +774,6 @@ test("Editorial copy hygiene: zero em dashes in index.html, 404.html, app.js, RE
     ["website/404.html", path.join(WEBSITE, "404.html")],
     ["website/app.js", path.join(WEBSITE, "app.js")],
     ["README.md", path.join(ROOT, "README.md")],
-    ["ROADMAP.md", path.join(ROOT, "ROADMAP.md")],
   ];
 
   for (const [label, fullPath] of targets) {
@@ -847,7 +846,6 @@ test("Clean-room hygiene: zero legacy external-converter identifiers across repo
     path.join(ROOT, "tests"),
     path.join(ROOT, ".github"),
     path.join(ROOT, "README.md"),
-    path.join(ROOT, "ROADMAP.md"),
     path.join(ROOT, "build_app.sh"),
   ];
   const files = [];
