@@ -3,9 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Unmask — Free Film Negative Converter for Browser &amp; Mac</title>
-  <meta name="description" content="Convert camera-scanned 14-bit RAW (.NEF, .CR3, .ARW, .DNG), TIFF, and JPEG C-41 and B&amp;W film negatives into true-to-life positives — 100% locally in your browser (Windows, Linux, macOS) or with the native Mac Metal app. Free &amp; GPLv3 open source." />
-  <meta name="theme-color" content="#FAF8F4" />
+  <title>Unmask · Free Film Negative Converter</title>
+  <meta name="description" content="Turn camera-scanned film negatives (RAW, TIFF, or JPEG) into natural positives, right in your browser. Convert a single frame or a whole roll. Nothing is uploaded. Free and open source." />
+  <meta name="theme-color" content="#FAF8F4" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#111113" media="(prefers-color-scheme: dark)" />
   <link rel="canonical" href="https://unmaskfilm.com/" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="llms-txt" href="/llms.txt" />
@@ -14,8 +15,8 @@
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://unmaskfilm.com/" />
   <meta property="og:site_name" content="Unmask" />
-  <meta property="og:title" content="Unmask — Free Film Negative Converter for Browser &amp; Mac" />
-  <meta property="og:description" content="Convert 14-bit Camera RAW (.NEF, .CR3, .ARW, .DNG), TIFF &amp; JPEG film negatives with Roll Analysis, 16-bit TIFF &amp; EXIF metadata — 100% locally in your browser or on Apple Silicon via Metal GPU. Free &amp; GPLv3." />
+  <meta property="og:title" content="Unmask · Free Film Negative Converter" />
+  <meta property="og:description" content="Turn RAW, TIFF, and JPEG scans of your film negatives into natural positives, right in your browser. Crop, match colour across a roll, and export 16-bit TIFF with your film details. Free and open source." />
   <meta property="og:image" content="https://unmaskfilm.com/assets/og-card.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
@@ -24,8 +25,8 @@
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Unmask — Free Film Negative Converter for Browser &amp; Mac" />
-  <meta name="twitter:description" content="Convert RAW, TIFF &amp; JPEG C-41 &amp; B&amp;W film negatives locally in your browser or with the native macOS Metal app. Free &amp; GPLv3 open source." />
+  <meta name="twitter:title" content="Unmask · Free Film Negative Converter" />
+  <meta name="twitter:description" content="Turn RAW, TIFF, and JPEG scans of your film negatives into natural positives, right in your browser. Your photos stay on your computer. Free and open source." />
   <meta name="twitter:image" content="https://unmaskfilm.com/assets/og-card.jpg" />
   <meta name="twitter:image:alt" content="Split view of an orange C-41 35mm film negative converted locally into a natural colour positive in Unmask" />
 
@@ -33,22 +34,22 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
 
   <!-- Self-hosted Latin WOFF2 typography declared in styles.css (zero third-party requests) -->
-  <link rel="stylesheet" href="./styles.css?v=0.2.1" />
+  <link rel="stylesheet" href="./styles.css?v=0.3.4" />
 
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "Unmask",
-    "alternateName": "Unmask — Film Negative Converter",
-    "description": "Free, open-source 100% local film negative to positive converter for modern web browsers (WebGL2 + lazy-loaded RAW WebAssembly on Windows, Linux, and macOS) and native macOS (SwiftUI + Metal GPU). Converts 14-bit camera RAW, TIFF, and JPEG C-41 and B&W film scans with zero cloud uploads.",
+    "alternateName": "Unmask Film Negative Converter",
+    "description": "Free, open-source 100% local film negative to positive converter that runs in your browser (Windows, Linux, macOS) with an optional native Apple Silicon Mac app (macOS 14+). Converts 14-bit camera RAW, 16-bit TIFF, and JPEG C-41 and B&W film scans with zero uploads.",
     "url": "https://unmaskfilm.com/",
     "downloadUrl": "https://github.com/NomYap/unmask/releases/latest",
     "codeRepository": "https://github.com/NomYap/unmask",
     "license": "https://www.gnu.org/licenses/gpl-3.0.en.html",
     "applicationCategory": "PhotographyApplication",
-    "operatingSystem": "Web Browser (Windows, Linux, macOS — WebGL2 + WebAssembly), macOS 14.0+ (Apple Silicon)",
-    "softwareVersion": "0.2.1",
+    "operatingSystem": "Web Browser (Windows, Linux, macOS), macOS 14.0+ (Apple Silicon)",
+    "softwareVersion": "0.3.4",
     "isAccessibleForFree": true,
     "offers": {
       "@type": "Offer",
@@ -56,12 +57,13 @@
       "priceCurrency": "USD"
     },
     "featureList": [
-      "1-Click Rec.2020 C-41 power-law film negative inversion and automatic Silver B&W detection",
-      "100% local in-browser Camera RAW decoding (.NEF, .CR3, .CR2, .ARW, .DNG, .RAF, .ORF, .RW2) via lazy-loaded WebAssembly",
+      "1-Click Rec.2020 C-41 film negative inversion and automatic Silver B&W detection",
+      "100% local in-browser 14-bit Camera RAW decoding (.NEF, .CR3, .CR2, .ARW, .DNG, .RAF, .ORF, .RW2 and more)",
+      "Interactive non-destructive Crop with aspect ratios and Apply to Roll",
       "Multi-frame roll filmstrip with opt-in Roll Analysis, Undo/Redo, Copy/Paste, and Sync",
-      "48bpp 16-bit RGB TIFF (with sRGB ICC profile), lossless PNG, and JPEG export with embedded EXIF Film Metadata",
-      "Direct Save-to-Folder and batch ZIP export, plus installable offline PWA",
-      "Native Apple Silicon macOS Metal GPU app for 0.35s 24 MP RAW exports and Finder integration"
+      "16-bit RGB TIFF (with sRGB ICC profile), lossless PNG, and JPEG export with live file-size estimates and EXIF Film Metadata",
+      "Direct Save-to-Folder and batch ZIP export, plus installable offline app support",
+      "Optional native Apple Silicon macOS app (macOS 14+) for fast bulk exports of whole rolls and saved edits"
     ]
   }
   </script>
@@ -79,14 +81,31 @@
 
       <nav class="nav-links" aria-label="Primary">
         <a href="#studio">Studio</a>
-        <a href="#mac-app">Mac App</a>
         <a href="#privacy">Privacy</a>
-        <a href="https://github.com/NomYap/unmask" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="nav-coffee-pill" href="https://buymeacoffee.com/paymon" target="_blank" rel="noopener noreferrer">
+          <svg class="ic-coffee" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3.5 7h9v4.5a3.5 3.5 0 0 1-3.5 3.5H7a3.5 3.5 0 0 1-3.5-3.5V7z"/>
+            <path d="M12.5 8h1.4a1.6 1.6 0 0 1 0 3.2h-1.4"/>
+            <path d="M6 4.2c0-.7.5-1.1.5-1.7M9.2 4.2c0-.7.5-1.1.5-1.7"/>
+          </svg>
+          <span>Buy me a coffee</span>
+        </a>
       </nav>
 
-      <a class="btn-ink btn-sm" href="https://github.com/NomYap/unmask/releases/latest" target="_blank" rel="noopener noreferrer">
-        <span>Download for Mac</span>
-      </a>
+      <div class="masthead-actions">
+        <a class="btn-ghost btn-sm masthead-mac-btn" href="#mac-app-card" title="Optional native app for Apple Silicon Macs (macOS 14+)">
+          <span>Get Mac App</span>
+        </a>
+        <button type="button" class="theme-toggle" id="btnThemeToggle" aria-label="Switch to dark mode" title="Switch to dark mode">
+          <svg class="ic ic-moon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14.5 10.6A5.8 5.8 0 0 1 7.4 3.5a6 6 0 1 0 7.1 7.1z"/>
+          </svg>
+          <svg class="ic ic-sun" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="9" cy="9" r="3.2"/>
+            <path d="M9 2v1.6M9 14.4V16M2 9h1.6M14.4 9H16M4.05 4.05l1.13 1.13M12.82 12.82l1.13 1.13M13.95 4.05l-1.13 1.13M5.18 12.82l-1.13 1.13"/>
+          </svg>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -95,19 +114,11 @@
     <section class="intro" aria-labelledby="hero-heading">
       <div class="wrap wrap-wide intro-inner">
         <div class="intro-copy">
-          <div class="privacy-pill" role="note">
-            <span class="privacy-dot" aria-hidden="true"></span>
-            <span>100% local · RAW &amp; roll scans never leave your device</span>
-          </div>
-          <h1 id="hero-heading">Unmask your film.</h1>
+          <p class="intro-eyebrow">Private · Runs in your browser · Free &amp; open source</p>
+          <h1 id="hero-heading">Turn film negatives into positives, right in your browser.</h1>
           <p class="intro-sub">
-            Convert camera-scanned 14-bit RAW (<code>.NEF</code>, <code>.CR3</code>, <code>.ARW</code>, <code>.DNG</code>), TIFF, and JPEG negatives into true-to-life positives right in your browser — or process entire rolls at 0.35s per frame in our free native Mac app.
+            Drop in a scan of your negatives and see the photo in seconds. Everything happens on your computer, so nothing is ever uploaded.
           </p>
-        </div>
-
-        <div class="intro-aside">
-          <span class="aside-label">Rec.2020 C-41 &amp; B&amp;W Engine</span>
-          <p class="aside-note">Identical colour science in browser WebGL2 + WASM (Windows, Linux, Mac) and Apple Silicon Metal. Free &amp; GPLv3 forever.</p>
         </div>
       </div>
     </section>
@@ -119,7 +130,7 @@
           <!-- Compact Single-Row Toolbar -->
           <div class="studio-toolbar">
             <div class="toolbar-group">
-              <input type="file" id="fileInput" multiple accept=".nef,.nrw,.cr2,.cr3,.arw,.dng,.raf,.orf,.rw2,.pef,.srw,.tif,.tiff,.jpg,.jpeg,.png,.webp,image/*" hidden />
+              <input type="file" id="fileInput" multiple accept=".nef,.nrw,.cr2,.cr3,.arw,.dng,.raf,.orf,.rw2,.pef,.srw,.erf,.3fr,.fff,.iiq,.mos,.rwl,.x3f,.tif,.tiff,.jpg,.jpeg,.png,.webp,image/*" hidden />
               <button type="button" class="tbtn tbtn-primary" id="btnOpenFile">
                 <svg class="ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3l1.6 1.8H14a1.5 1.5 0 0 1 1.5 1.5v6.2A1.5 1.5 0 0 1 14 15H4a1.5 1.5 0 0 1-1.5-1.5v-8z"/>
@@ -130,9 +141,9 @@
             </div>
 
             <div class="mode-seg" role="group" aria-label="Conversion mode">
-              <button type="button" class="mode-seg-btn active" data-mode="0" aria-pressed="true" disabled>Colour</button>
-              <button type="button" class="mode-seg-btn" data-mode="1" aria-pressed="false" disabled>Soft</button>
-              <button type="button" class="mode-seg-btn" data-mode="2" aria-pressed="false" disabled>B&amp;W</button>
+              <button type="button" class="mode-seg-btn active" data-mode="0" aria-pressed="true" title="Natural darkroom colour look with balanced blacks and smooth highlights." disabled>Colour</button>
+              <button type="button" class="mode-seg-btn" data-mode="1" aria-pressed="false" title="Luminous matte look with gentler contrast and extra highlight latitude. Good for harsh sun or further editing." disabled>Soft</button>
+              <button type="button" class="mode-seg-btn" data-mode="2" aria-pressed="false" title="Silver-gelatin black-and-white print look with rich blacks. Works with B&amp;W film and colour negatives." disabled>B&amp;W</button>
             </div>
 
             <div class="toolbar-group toolbar-actions">
@@ -146,34 +157,73 @@
                   <path d="M13.5 7.5H7a3.5 3.5 0 0 0 0 7h2.5M13.5 7.5L10.5 4.5M13.5 7.5L10.5 10.5"/>
                 </svg>
               </button>
-              <button type="button" class="tbtn" id="btnBeforeAfter" aria-pressed="false" title="Compare raw negative vs converted positive (Shortcut: \)" disabled>
+              <button type="button" class="tbtn" id="btnBeforeAfter" aria-pressed="false" title="Compare negative and positive (\)" disabled>
                 <span>Before / After</span>
                 <kbd>\</kbd>
               </button>
-              <button type="button" class="tbtn tbtn-icon" id="btnFlipH" aria-pressed="false" title="Flip Horizontal" aria-label="Flip Horizontal" disabled>
+              <button type="button" class="tbtn tbtn-icon" id="btnCrop" aria-pressed="false" title="Crop frame (C)" aria-label="Crop frame" disabled>
+                <svg class="ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5.5 2.5v10h10M2.5 5.5h10v10"/>
+                </svg>
+              </button>
+              <button type="button" class="tbtn tbtn-icon" id="btnFlipH" aria-pressed="false" title="Flip horizontal (H)" aria-label="Flip horizontal" disabled>
                 <svg class="ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M9 2.5v13M5.8 5.2L2.5 13h3.3V5.2zM12.2 5.2L15.5 13h-3.3V5.2z"/>
                 </svg>
               </button>
-              <button type="button" class="tbtn tbtn-icon" id="btnRotate" aria-pressed="false" title="Rotate 90° Clockwise" aria-label="Rotate 90 degrees clockwise" disabled>
+              <button type="button" class="tbtn tbtn-icon" id="btnRotateCCW" aria-pressed="false" title="Rotate left 90° (⌘[ / Ctrl+[)" aria-label="Rotate 90 degrees counter-clockwise" disabled>
+                <svg class="ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4.5 5.2A5.5 5.5 0 1 1 3.5 9M4.5 2.5v3h3"/>
+                </svg>
+              </button>
+              <button type="button" class="tbtn tbtn-icon" id="btnRotate" aria-pressed="false" title="Rotate right 90° (⌘] / Ctrl+])" aria-label="Rotate 90 degrees clockwise" disabled>
                 <svg class="ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M13.5 5.2A5.5 5.5 0 1 0 14.5 9M13.5 2.5v3h-3"/>
                 </svg>
               </button>
-              <button type="button" class="tbtn" id="btnPickBase" aria-pressed="false" title="Click film rebate or neutral tone to balance colour" disabled>
+              <button type="button" class="tbtn" id="btnPickBase" aria-pressed="false" title="Click the blank orange film border if colours look off" disabled>
                 <svg class="ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M11.6 3.4l3 3-7.4 7.4-3.7.7.7-3.7 7.4-7.4zM9.8 5.2l3 3"/>
                 </svg>
                 <span>Pick Base</span>
               </button>
-              <button type="button" class="tbtn tbtn-subtle" id="btnResetBase" hidden title="Revert to automatic Rec.2020 film balance">Auto Base</button>
+              <button type="button" class="tbtn tbtn-subtle" id="btnResetBase" hidden title="Go back to automatic film balance">Auto Base</button>
+              <button type="button" class="tbtn tbtn-icon" id="btnFullscreen" aria-pressed="false" title="Toggle fullscreen darkroom (F)" aria-label="Enter fullscreen">
+                <svg class="ic ic-fs-enter" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 6.5V3h3.5M15 6.5V3h-3.5M3 11.5V15h3.5M15 11.5V15h-3.5"/>
+                </svg>
+                <svg class="ic ic-fs-exit" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6.5 3v3.5H3M11.5 3v3.5H15M6.5 15v-3.5H3M11.5 15v-3.5H15"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Interactive Crop Bar (visible only while cropping) -->
+          <div class="crop-bar" id="cropBar" hidden role="region" aria-label="Crop controls">
+            <div class="crop-bar-group">
+              <span class="crop-bar-label">Aspect</span>
+              <div class="crop-aspect-seg" role="group" aria-label="Crop aspect ratio">
+                <button type="button" class="crop-aspect-btn active" data-aspect="free" aria-pressed="true">Free</button>
+                <button type="button" class="crop-aspect-btn" data-aspect="3:2" aria-pressed="false">3:2</button>
+                <button type="button" class="crop-aspect-btn" data-aspect="4:5" aria-pressed="false">4:5</button>
+                <button type="button" class="crop-aspect-btn" data-aspect="1:1" aria-pressed="false">1:1</button>
+                <button type="button" class="crop-aspect-btn" data-aspect="original" aria-pressed="false">Original</button>
+              </div>
+            </div>
+
+            <div class="crop-bar-group">
+              <button type="button" class="tbtn tbtn-sm tbtn-primary" id="btnCropApply" title="Apply crop (Enter)">Apply</button>
+              <button type="button" class="tbtn tbtn-sm" id="btnCropApplyRoll" hidden title="Use this crop on every frame in the roll">Apply to Roll</button>
+              <button type="button" class="tbtn tbtn-sm" id="btnCropReset" title="Reset to the full frame">Reset Crop</button>
+              <button type="button" class="tbtn tbtn-sm tbtn-quiet" id="btnCropCancel" title="Cancel crop (Esc)">Cancel</button>
             </div>
           </div>
 
           <!-- Adaptive Roll Controls Bar (hidden when 0 or 1 frame loaded to preserve serenity) -->
           <div class="roll-bar" id="rollBar" hidden>
             <div class="roll-bar-group">
-              <button type="button" class="tbtn tbtn-sm roll-toggle" id="btnRollAnalysis" aria-pressed="false" title="Lock consistent colour balance across the whole roll while keeping per-frame exposure">
+              <button type="button" class="tbtn tbtn-sm roll-toggle" id="btnRollAnalysis" aria-pressed="false" title="Keep colour consistent across the whole roll, while each frame keeps its own exposure">
                 <span class="roll-dot" aria-hidden="true"></span>
                 <span id="rollAnalysisLabel">Roll Analysis: Off</span>
               </button>
@@ -181,11 +231,11 @@
             </div>
 
             <div class="roll-bar-group">
-              <button type="button" class="tbtn tbtn-sm" id="btnCopySettings" title="Copy current frame settings (⇧⌘C)">Copy</button>
-              <button type="button" class="tbtn tbtn-sm" id="btnPasteSettings" title="Paste settings to selected frame(s) (⇧⌘V)" disabled>Paste</button>
-              <button type="button" class="tbtn tbtn-sm" id="btnSyncRoll" title="Sync current frame settings across roll or selection (⇧⌘S)">Sync Roll</button>
-              <button type="button" class="tbtn tbtn-sm" id="btnRemoveFrame" title="Remove selected frame(s) from roll (⌘⌫)">Remove</button>
-              <button type="button" class="tbtn tbtn-sm tbtn-quiet" id="btnClearRoll" title="Clear all frames from workspace">Clear Roll</button>
+              <button type="button" class="tbtn tbtn-sm" id="btnCopySettings" title="Copy this frame&rsquo;s settings (⇧⌘C)">Copy</button>
+              <button type="button" class="tbtn tbtn-sm" id="btnPasteSettings" title="Paste settings to the selected frames (⇧⌘V)" disabled>Paste</button>
+              <button type="button" class="tbtn tbtn-sm" id="btnSyncRoll" title="Apply this frame&rsquo;s settings to the roll or selection (⇧⌘S)">Sync Roll</button>
+              <button type="button" class="tbtn tbtn-sm" id="btnRemoveFrame" title="Remove selected frames from the roll (⌘⌫)">Remove</button>
+              <button type="button" class="tbtn tbtn-sm tbtn-quiet" id="btnClearRoll" title="Remove every frame from the workspace">Clear Roll</button>
             </div>
           </div>
 
@@ -206,7 +256,7 @@
             <div class="raw-notice-body" id="rawNoticeText"></div>
             <div class="raw-notice-actions">
               <button type="button" class="tbtn tbtn-sm" id="btnNoticeSample" hidden>Try Sample</button>
-              <a class="tbtn tbtn-sm tbtn-amber" href="https://github.com/NomYap/unmask/releases/latest" target="_blank" rel="noopener noreferrer">Get Mac App ↗</a>
+              <a class="tbtn tbtn-sm tbtn-amber" id="btnNoticeMac" hidden href="https://github.com/NomYap/unmask/releases/latest/download/Unmask-AppleSilicon.dmg" target="_blank" rel="noopener noreferrer">Get Mac App ↗</a>
               <button type="button" class="notice-close" id="btnDismissNotice" aria-label="Dismiss notice">×</button>
             </div>
           </div>
@@ -215,22 +265,59 @@
           <div class="studio-body">
             <!-- Neutral Darkroom Viewport (#141416) so warm paper never biases color judgement -->
             <div class="stage-col" id="stageCol">
-              <div class="stage-surface">
+              <div class="stage-surface" id="stageSurface">
                 <div class="empty-state" id="emptyState">
                   <img class="empty-icon" src="./assets/icon.png" alt="" width="56" height="56" />
-                  <h2>Drop film negatives or a folder to unmask them</h2>
+                  <h2>Drop a negative, or a whole folder of them</h2>
                   <p>
-                    Supports 14-bit Camera RAW (<code>.NEF</code>, <code>.CR3</code>, <code>.ARW</code>, <code>.DNG</code>…), 8/16-bit TIFF, JPEG, PNG, and WebP locally in your browser.<br />
-                    Nothing is uploaded — every pixel stays strictly on your device.
+                    Works with camera RAW, TIFF, JPEG, PNG, and WebP. Files open directly in your browser, never uploaded.
                   </p>
                   <div class="empty-actions">
                     <button type="button" class="btn-amber" id="btnEmptyOpen">Choose Scans…</button>
                     <button type="button" class="btn-dark-ghost" id="btnEmptySample">Try Sample Negative</button>
                   </div>
-                  <p class="empty-hint">Drop a single frame or a whole 36-frame roll. RAW engine loads on demand (~320 KB, cached offline).</p>
                 </div>
 
                 <canvas id="previewCanvas" class="preview-canvas" aria-label="Converted film photograph preview"></canvas>
+
+                <!-- Interactive Non-Destructive Crop Overlay -->
+                <div class="crop-overlay" id="cropOverlay" hidden aria-label="Interactive crop frame">
+                  <div class="crop-mask crop-mask-top" id="cropMaskTop"></div>
+                  <div class="crop-mask crop-mask-bottom" id="cropMaskBottom"></div>
+                  <div class="crop-mask crop-mask-left" id="cropMaskLeft"></div>
+                  <div class="crop-mask crop-mask-right" id="cropMaskRight"></div>
+                  <div class="crop-box" id="cropBox" data-crop-action="move" role="application" aria-label="Drag to move crop area">
+                    <div class="crop-grid" aria-hidden="true">
+                      <span class="crop-grid-v crop-grid-v1"></span>
+                      <span class="crop-grid-v crop-grid-v2"></span>
+                      <span class="crop-grid-h crop-grid-h1"></span>
+                      <span class="crop-grid-h crop-grid-h2"></span>
+                    </div>
+                    <div class="crop-handle crop-handle-nw" data-crop-action="nw"></div>
+                    <div class="crop-handle crop-handle-ne" data-crop-action="ne"></div>
+                    <div class="crop-handle crop-handle-sw" data-crop-action="sw"></div>
+                    <div class="crop-handle crop-handle-se" data-crop-action="se"></div>
+                    <div class="crop-handle crop-handle-n" data-crop-action="n"></div>
+                    <div class="crop-handle crop-handle-s" data-crop-action="s"></div>
+                    <div class="crop-handle crop-handle-w" data-crop-action="w"></div>
+                    <div class="crop-handle crop-handle-e" data-crop-action="e"></div>
+                  </div>
+                </div>
+
+                <!-- Interactive Sample Demo Reveal CTA -->
+                <div class="demo-reveal-pill" id="demoRevealPill" hidden>
+                  <span class="demo-reveal-label">Original film negative</span>
+                  <button type="button" class="demo-reveal-btn" id="btnDemoReveal">
+                    <span>Convert to Positive</span>
+                    <span aria-hidden="true">→</span>
+                  </button>
+                </div>
+
+                <div class="demo-hint-pill" id="demoHintPill" hidden role="status" aria-live="polite">
+                  <span>Done. Press <kbd>\</kbd> or <strong>Before / After</strong> any time to compare.</span>
+                  <button type="button" class="demo-hint-close" id="btnDismissDemoHint" aria-label="Dismiss tip">×</button>
+                </div>
+
                 <div class="hud-pill" id="hudPill" aria-live="polite"></div>
               </div>
 
@@ -242,54 +329,15 @@
               <div class="stage-footer">
                 <div class="stage-footer-left">
                   <span class="state-badge" id="stateBadge" hidden></span>
-                  <span class="stage-info" id="stageInfo">Ready · Drop RAW (.NEF, .CR3, .ARW, .DNG), TIFF, JPEG, PNG, or a folder</span>
+                  <span class="stage-info" id="stageInfo">Ready · Drop RAW, TIFF, JPEG, PNG, or a whole folder</span>
                 </div>
-                <span class="status-pill" id="statusPill">WebGL2 · Ready</span>
+                <span class="status-pill" id="statusPill">Local · Ready</span>
               </div>
             </div>
 
             <!-- Uncluttered Archival Inspector Sidebar -->
             <aside class="inspector-col" aria-label="Export and adjustments">
-              <!-- Card 1: Quick Export (always top & effortless) -->
-              <section class="panel-card">
-                <div class="card-head">
-                  <h2 class="card-title">Quick Export</h2>
-                  <div class="fmt-seg" role="group" aria-label="Export format">
-                    <button type="button" class="fmt-seg-btn active" data-fmt="jpeg" aria-pressed="true">JPEG</button>
-                    <button type="button" class="fmt-seg-btn" data-fmt="tiff" aria-pressed="false">16-bit TIFF</button>
-                    <button type="button" class="fmt-seg-btn" data-fmt="png" aria-pressed="false">PNG</button>
-                  </div>
-                </div>
-
-                <div class="export-controls">
-                  <div class="slider-row" id="qualityRow">
-                    <div class="slider-meta">
-                      <label for="slQuality">JPEG Quality</label>
-                      <span class="slider-val" id="slQualityVal">98%</span>
-                    </div>
-                    <input type="range" id="slQuality" min="50" max="100" step="1" value="98" />
-                  </div>
-
-                  <div class="slider-row">
-                    <div class="slider-meta">
-                      <label for="slScale">Resolution</label>
-                      <span class="slider-val" id="slScaleVal">100%</span>
-                    </div>
-                    <input type="range" id="slScale" min="25" max="100" step="5" value="100" />
-                  </div>
-                </div>
-
-                <p class="export-dims" id="exportDims">Load a negative to export locally</p>
-                <button type="button" class="btn-export" id="exportBtn" disabled>Export Converted Positive</button>
-
-                <!-- Adaptive Batch Export Row (only visible when >=2 frames are loaded) -->
-                <div class="batch-export-row" id="batchExportRow" hidden>
-                  <button type="button" class="btn-export-secondary btn-export-folder" id="btnBatchFolder" hidden>Save All to Folder…</button>
-                  <button type="button" class="btn-export-secondary" id="btnBatchZip">Export All as .ZIP</button>
-                </div>
-              </section>
-
-              <!-- Card 2: Live RGB Histogram & Film Base Swatch -->
+              <!-- Card 1: Live RGB Histogram & Film Base Swatch -->
               <section class="panel-card">
                 <div class="card-head">
                   <h2 class="card-title">Histogram</h2>
@@ -303,7 +351,7 @@
                 </div>
               </section>
 
-              <!-- Card 3: Collapsible Fine-Tune Tone & Colour Drawer (calm on load, full 10 sliders inside) -->
+              <!-- Card 2: Collapsible Fine-Tune Tone & Colour Drawer (expands cleanly beside sticky viewport) -->
               <details class="panel-card tune-drawer" id="tuneDrawer">
                 <summary class="tune-summary">
                   <div class="tune-summary-left">
@@ -321,7 +369,7 @@
                       <button type="button" class="tune-tab is-active" id="tabBtnTone" role="tab" aria-selected="true" aria-controls="tabTone" tabindex="0" data-tab="tone">Tone</button>
                       <button type="button" class="tune-tab" id="tabBtnColour" role="tab" aria-selected="false" aria-controls="tabColour" tabindex="-1" data-tab="colour">Colour</button>
                     </div>
-                    <button type="button" class="reset-link" id="btnReset" disabled>Reset All</button>
+                    <button type="button" class="reset-link" id="btnReset" disabled>Reset Sliders</button>
                   </div>
 
                   <div class="tune-panel" id="tabTone" role="tabpanel" aria-labelledby="tabBtnTone">
@@ -369,7 +417,7 @@
                     </div>
                     <div class="slider-row">
                       <div class="slider-meta" title="Double-click to reset">
-                        <label for="slSharpness">Detail &amp; Sharpness</label>
+                        <label for="slSharpness">Sharpness</label>
                         <span class="slider-val" id="slSharpnessVal">0</span>
                       </div>
                       <input type="range" id="slSharpness" min="-100" max="100" step="1" value="0" disabled />
@@ -379,7 +427,7 @@
                   <div class="tune-panel" id="tabColour" role="tabpanel" aria-labelledby="tabBtnColour" hidden>
                     <div class="slider-row">
                       <div class="slider-meta" title="Double-click to reset">
-                        <label for="slWarmth">Warmth (Temp)</label>
+                        <label for="slWarmth">Warmth</label>
                         <span class="slider-val" id="slWarmthVal">0</span>
                       </div>
                       <input type="range" class="slider-temp" id="slWarmth" min="-100" max="100" step="1" value="0" disabled />
@@ -400,16 +448,57 @@
                     </div>
                   </div>
 
-                  <p class="tune-hint">Tip: double-click any slider or label to reset it.</p>
+                  <p class="tune-hint">Tip: double-click any slider to reset it.</p>
                 </div>
               </details>
+
+              <!-- Card 3: Quick Export (visible above the fold when Fine-tune is collapsed) -->
+              <section class="panel-card">
+                <div class="card-head">
+                  <h2 class="card-title">Quick Export</h2>
+                  <div class="fmt-seg" role="group" aria-label="Export format">
+                    <button type="button" class="fmt-seg-btn active" data-fmt="jpeg" aria-pressed="true">JPEG</button>
+                    <button type="button" class="fmt-seg-btn" data-fmt="tiff" aria-pressed="false">16-bit TIFF</button>
+                    <button type="button" class="fmt-seg-btn" data-fmt="png" aria-pressed="false">PNG</button>
+                  </div>
+                </div>
+
+                <div class="export-controls">
+                  <div class="slider-row" id="qualityRow">
+                    <div class="slider-meta">
+                      <label for="slQuality">JPEG Quality</label>
+                      <span class="slider-val" id="slQualityVal">98%</span>
+                    </div>
+                    <input type="range" id="slQuality" min="50" max="100" step="1" value="98" />
+                  </div>
+
+                  <div class="slider-row">
+                    <div class="slider-meta">
+                      <label for="slScale">Resolution</label>
+                      <span class="slider-val" id="slScaleVal">100%</span>
+                    </div>
+                    <input type="range" id="slScale" min="25" max="100" step="5" value="100" />
+                  </div>
+                </div>
+
+                <p class="export-hint">Lower the quality or size for smaller files. Choose 16-bit TIFF if you plan to keep editing.</p>
+                <p class="export-dims" id="exportMeta">Open a negative to export it</p>
+                <p class="export-filename" id="exportFilename" hidden></p>
+                <button type="button" class="btn-export" id="exportBtn" title="Export this photo (⌘E / Ctrl+E)" disabled>Export Photo</button>
+
+                <!-- Adaptive Batch Export Row (only visible when >=2 frames are loaded) -->
+                <div class="batch-export-row" id="batchExportRow" hidden>
+                  <button type="button" class="btn-export-secondary btn-export-folder" id="btnBatchFolder" title="Save the converted roll to a folder (⇧⌘E / Ctrl+Shift+E)" hidden>Save All to Folder…</button>
+                  <button type="button" class="btn-export-secondary" id="btnBatchZip" title="Download the converted roll as a .zip (⇧⌘E / Ctrl+Shift+E)">Export All as .ZIP</button>
+                </div>
+              </section>
 
               <!-- Card 4: Collapsible Film Metadata & Naming Drawer (closed by default) -->
               <details class="panel-card tune-drawer" id="metadataDrawer">
                 <summary class="tune-summary">
                   <div class="tune-summary-left">
                     <span class="card-title">Film Metadata &amp; Naming</span>
-                    <span class="edit-badge edit-badge-teal" id="metaActiveBadge" hidden>Saved</span>
+                    <span class="edit-badge edit-badge-teal" id="metaActiveBadge" hidden></span>
                   </div>
                   <svg class="drawer-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M4.5 6.2L8 9.8l3.5-3.6"/>
@@ -417,6 +506,12 @@
                 </summary>
 
                 <div class="tune-body meta-body">
+                  <p class="meta-help">Add your film stock and camera once per roll. Your scan file only knows about the digital camera or scanner, not the film.</p>
+                  <label class="meta-embed-toggle">
+                    <input type="checkbox" id="metaEmbed" checked />
+                    <span>Embed in exports</span>
+                  </label>
+
                   <div class="meta-grid">
                     <label class="meta-field">
                       <span>Film Stock</span>
@@ -441,7 +536,7 @@
 
                   <label class="meta-field">
                     <span>Notes</span>
-                    <input type="text" id="metaNotes" placeholder="Roll notes embedded in EXIF / TIFF" autocomplete="off" />
+                    <input type="text" id="metaNotes" placeholder="Roll notes, saved into EXIF and TIFF" autocomplete="off" />
                   </label>
 
                   <label class="meta-field">
@@ -461,65 +556,59 @@
       </div>
     </section>
 
-    <!-- Editorial Ledger: Web Studio vs. Native Mac App -->
+    <!-- Editorial Ledger: Web-First Darkroom + Optional Native Mac App -->
     <section class="ledger" id="mac-app" aria-labelledby="mac-heading">
       <div class="wrap">
-        <span class="section-kicker">Two ways to unmask</span>
-        <h2 id="mac-heading" class="section-heading">Full RAW Web Studio anywhere. Metal GPU speed on Mac.</h2>
+        <span class="section-kicker">Browser or Mac app</span>
+        <h2 id="mac-heading" class="section-heading">Convert one frame or a whole roll, right here.</h2>
         <p class="section-lead">
-          Both run the exact same camera-agnostic Rec.2020 film-negative engine 100% locally on your machine — no Lightroom, no cloud queue, no subscription.
+          Open camera RAWs, scanner TIFFs, or JPEGs from your drive. Crop out the film holder, match colour across a roll, and export 16-bit TIFF, PNG, or JPEG without leaving the page.
         </p>
 
         <div class="compare-grid">
-          <article class="compare-card">
-            <span class="card-tag card-tag-teal">Web Studio · Any OS</span>
-            <h3>Right in your browser</h3>
-            <p class="card-desc">Full local negative converter for Windows, Linux, and macOS — installable as an offline app with zero setup.</p>
-            <ul class="check-list">
-              <li><strong>14-bit Camera RAW</strong> (<code>.NEF</code>, <code>.CR3</code>, <code>.ARW</code>, <code>.DNG</code>…) via lazy-loaded WASM</li>
-              <li><strong>Multi-frame roll filmstrip</strong>, Roll Analysis, Undo/Redo, Copy/Paste &amp; Sync</li>
-              <li><strong>48bpp 16-bit RGB TIFF</strong> (+ sRGB ICC), lossless PNG &amp; JPEG with EXIF Film Metadata</li>
-              <li>Direct <strong>Save to Folder</strong> (Chrome/Edge) or instant batch <code>.zip</code> export</li>
-            </ul>
-          </article>
-
           <article class="compare-card compare-card-featured">
-            <span class="card-tag card-tag-amber">Apple Silicon Power Tool</span>
-            <h3>Unmask for macOS</h3>
-            <p class="card-desc">Native SwiftUI + Metal GPU desktop app built for high-volume 35mm and medium-format camera-scanning workflows.</p>
+            <span class="card-tag card-tag-teal">Web Studio · Windows, Linux &amp; Mac</span>
+            <h3>Everything you need, in the browser</h3>
+            <p class="card-desc">Nothing to install and no account needed. It works offline once loaded, for colour negative and black-and-white film alike.</p>
             <ul class="check-list">
-              <li><strong>0.35s</strong> full-res 6000×4000 Metal GPU export on Apple Silicon</li>
-              <li>Instant native <code>CIRAWFilter</code> RAW decoding for large 36+ frame rolls</li>
-              <li><strong>Finder Open With…</strong>, drag-and-drop folders &amp; Recent Rolls history</li>
-              <li>Non-destructive per-frame recipes stored quietly in Application Support</li>
-              <li>Same Rec.2020 C-41 &amp; Silver B&amp;W engine, Roll Analysis, 16-bit TIFF &amp; EXIF/IPTC</li>
+              <li><strong>Camera RAW, TIFF &amp; JPEG:</strong> Nikon NEF, Canon CR3 and CR2, Sony ARW, Fuji RAF, DNG, scanner TIFFs, and JPEGs</li>
+              <li><strong>Crop and roll tools:</strong> crop one frame or the whole roll, keep colour even with Roll Analysis, copy and sync settings, undo anything</li>
+              <li><strong>Archival exports:</strong> 16-bit TIFF with an sRGB profile, lossless PNG, or JPEG, with your film and camera details in the EXIF</li>
+              <li><strong>Batch saving:</strong> save straight to a folder (Chrome and Edge) or download one .zip file</li>
             </ul>
           </article>
-        </div>
 
-        <div class="mac-cta-row">
-          <a class="btn-ink btn-lg" href="https://github.com/NomYap/unmask/releases/latest" target="_blank" rel="noopener noreferrer">
-            <span>Download for macOS</span>
-            <span class="btn-sub-tag">Apple Silicon · macOS 14+</span>
-          </a>
-          <a class="btn-ghost" href="https://github.com/NomYap/unmask" target="_blank" rel="noopener noreferrer">
-            <span>View source on GitHub</span>
-            <span aria-hidden="true">↗</span>
-          </a>
+          <article class="compare-card compare-card-secondary" id="mac-app-card">
+            <span class="card-tag card-tag-amber">Optional · Apple Silicon Macs (macOS 14+)</span>
+            <h3>Prefer a native Mac app?</h3>
+            <p class="card-desc">Same colour science, Crop, Roll Analysis, and EXIF/IPTC, built natively for Apple Silicon when you want desktop speed.</p>
+            <ul class="check-list">
+              <li><strong>~10x faster RAW exports:</strong> 0.35 s per 24 MP RAW on Apple Silicon, compared to about 4 s in the browser</li>
+              <li><strong>Big rolls without memory limits:</strong> export full 36-frame 16-bit TIFF rolls straight to disk, no browser RAM cap or .zip step</li>
+              <li><strong>Remembers your edits:</strong> changes stay saved after you close the app, plus <strong>Finder Open With…</strong> and Recent Rolls</li>
+              <li><strong>400% zoom &amp; pro scanner files:</strong> inspect fine grain up close, with wide-gamut VueScan and SilverFast TIFFs plus HEIC</li>
+            </ul>
+            <div class="mac-card-cta">
+              <a class="btn-ink btn-mac-cta" href="https://github.com/NomYap/unmask/releases/latest/download/Unmask-AppleSilicon.dmg" target="_blank" rel="noopener noreferrer">
+                <span>Download for macOS (.dmg)</span>
+              </a>
+            </div>
+          </article>
         </div>
 
         <!-- Clean Expandable 2-Line Unsigned Gatekeeper Note -->
         <details class="gatekeeper-box">
           <summary>
-            <span>First time opening an unsigned macOS release? (Gatekeeper tip)</span>
+            <span>Opening the Mac app for the first time?</span>
             <svg class="drawer-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M4.5 6.2L8 9.8l3.5-3.6"/>
             </svg>
           </summary>
           <div class="gatekeeper-body">
             <p>
-              Unmask isn&rsquo;t notarised with a paid Apple Developer account. Drag <code>Unmask.app</code> into <code>/Applications</code>, then run this once in Terminal — or open <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>.
+              Unmask isn&rsquo;t notarised through a paid Apple Developer account, so macOS blocks it the first time. Drag <code>Unmask.app</code> into <code>/Applications</code>, open it once, then go to <strong>System Settings → Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>.
             </p>
+            <p>Or run this once in Terminal:</p>
             <div class="cmd-pill">
               <code id="gatekeeperCmd">xattr -cr /Applications/Unmask.app</code>
               <button type="button" class="cmd-copy" id="copyGatekeeperBtn" data-copy="xattr -cr /Applications/Unmask.app" aria-label="Copy Terminal command">
@@ -531,24 +620,24 @@
       </div>
     </section>
 
-    <!-- Editorial Ledger: Local by Design -->
+    <!-- Editorial Ledger: Plain-English Privacy & Design Pillars -->
     <section class="ledger" id="privacy" aria-labelledby="privacy-heading">
       <div class="wrap">
-        <span class="section-kicker">Local by design</span>
-        <h2 id="privacy-heading" class="section-heading">Built to stay out of your way.</h2>
+        <span class="section-kicker">How it works</span>
+        <h2 id="privacy-heading" class="section-heading">Your photos stay on your computer.</h2>
 
         <div class="pillars-grid">
           <div class="pillar">
-            <h3>Zero uploads</h3>
-            <p>Neither the web studio nor the macOS app ever sends an image, filename, or analytics ping to any server. Even 14-bit RAW decoding runs 100% locally in your browser.</p>
+            <h3>Nothing is uploaded</h3>
+            <p>When you open a file, your browser reads it directly, the same way a desktop app would. Turn off Wi-Fi and Unmask keeps working. Your scans never reach a server.</p>
           </div>
           <div class="pillar">
-            <h3>Zero folder clutter</h3>
-            <p>The Mac app stores non-destructive per-frame recipes quietly inside Application Support, never dropping extra sidecar JSON files into your scan folders.</p>
+            <h3>Made for real film scans</h3>
+            <p>Camera RAWs, 16-bit scanner TIFFs, and JPEGs all work, whether you&rsquo;re converting one frame or matching colour across a whole roll.</p>
           </div>
           <div class="pillar">
-            <h3>Zero subscriptions</h3>
-            <p>Licensed under GNU GPLv3. No paid plug-ins, no Lightroom catalogue tax, no account walls — free and inspectable forever.</p>
+            <h3>Free, with no catch</h3>
+            <p>No Lightroom, no plugins to buy, no account, no watermark, no subscription. It&rsquo;s open source, so anyone can use it, check it, or improve it.</p>
           </div>
         </div>
       </div>
@@ -559,24 +648,33 @@
   <footer class="site-footer">
     <div class="wrap">
       <div class="footer-top">
-        <h2 class="footer-heading">Free &amp; open source forever.</h2>
+        <h2 class="footer-heading">Free and open source, always.</h2>
         <div class="footer-actions">
-          <a class="btn-ink" href="https://github.com/NomYap/unmask/releases/latest" target="_blank" rel="noopener noreferrer">Download for Mac</a>
           <a class="btn-ghost" href="https://github.com/NomYap/unmask" target="_blank" rel="noopener noreferrer">
             <span>GitHub</span>
             <span aria-hidden="true">↗</span>
           </a>
-          <a class="btn-ghost" href="https://github.com/NomYap/unmask/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GPLv3 License</a>
-          <a class="btn-ghost" href="./wasm/THIRD_PARTY_LICENSES.txt" target="_blank" rel="noopener noreferrer">Open-Source Notices</a>
+          <a class="btn-ghost" href="https://github.com/NomYap/unmask/releases/latest/download/Unmask-AppleSilicon.dmg" target="_blank" rel="noopener noreferrer" title="Optional native app for Apple Silicon Macs (macOS 14+)">
+            <span>Mac App (Apple Silicon)</span>
+            <span aria-hidden="true">↗</span>
+          </a>
           <a class="btn-ghost btn-coffee" href="https://buymeacoffee.com/paymon" target="_blank" rel="noopener noreferrer">
-            <span>Buy Me a Coffee</span>
+            <span>Buy me a coffee</span>
             <span aria-hidden="true">↗</span>
           </a>
         </div>
       </div>
 
       <div class="colophon">
-        <span>Unmask · unmaskfilm.com · GNU GPLv3</span>
+        <div class="colophon-links">
+          <span>Unmask · unmaskfilm.com</span>
+          <span aria-hidden="true">·</span>
+          <a href="https://paymon.co.uk" target="_blank" rel="noopener noreferrer">Made by Paymon</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://github.com/NomYap/unmask/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GPLv3 License</a>
+          <span aria-hidden="true">·</span>
+          <a href="./wasm/THIRD_PARTY_LICENSES.txt" target="_blank" rel="noopener noreferrer">Open-Source Notices</a>
+        </div>
         <a class="back-to-top" href="#top">↑ Back to top</a>
       </div>
     </div>
@@ -584,10 +682,10 @@
 
   <div class="sr-only" role="status" aria-live="polite" id="liveAnnounce"></div>
 
-  <!-- Unmask client-side WebGL2 + lazy RAW WASM engine (deferred, zero uploads) -->
-  <script src="./converter.js?v=0.2.1" defer></script>
-  <script src="./encoders.js?v=0.2.1" defer></script>
-  <script src="./raw-decoder.js?v=0.2.1" defer></script>
-  <script src="./app.js?v=0.2.1" defer></script>
+  <!-- Unmask local GPU + on-demand Camera RAW engine (deferred, zero uploads) -->
+  <script src="./converter.js?v=0.3.4" defer></script>
+  <script src="./encoders.js?v=0.3.4" defer></script>
+  <script src="./raw-decoder.js?v=0.3.4" defer></script>
+  <script src="./app.js?v=0.3.4" defer></script>
 </body>
 </html>

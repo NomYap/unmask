@@ -6,9 +6,9 @@ import UniformTypeIdentifiers
 import simd
 
 public struct ShaderUniforms {
-    /// x: baseR, y: baseG, z: baseB, w: rtNorm995
+    /// x: baseR, y: baseG, z: baseB, w: pad
     public var baseRGB: SIMD4<Float> = .zero
-    /// x: medianR, y: medianG, z: medianB (Rec.2020 linear reference input), w: hasCustomBase
+    /// x: medianR, y: medianG, z: medianB (Rec.2020 linear transmittance median), w: hasCustomBase
     public var medianRGB: SIMD4<Float> = .zero
     /// x: spanR, y: spanG, z: spanB, w: redUnclippedRatio
     public var spanRGB: SIMD4<Float> = .zero
@@ -24,8 +24,10 @@ public struct ShaderUniforms {
     public var color: SIMD4<Float> = .zero
     /// x: inputIsLinear (1 or 0), y: autoPreviewSharp (0..0.15), z: isNeutralSilverBW (1 or 0), w: 0
     public var flags: SIMD4<Float> = .zero
-    /// x: conversionModel (0=Colour/RT, 1=Colour Soft, 2=B&W), y: isConverted, z: flipHorizontal, w: rotationQuarterTurns
+    /// x: conversionModel (0=Colour, 1=Soft, 2=B&W), y: isConverted, z: flipHorizontal, w: rotationQuarterTurns
     public var modes: SIMD4<Int32> = .zero
+    /// x: cropX, y: cropY, z: cropW, w: cropH (post-rotation, post-flip normalized [0..1])
+    public var cropRect: SIMD4<Float> = SIMD4<Float>(0, 0, 1, 1)
 }
 
 public final class MetalFilmProcessor {
@@ -70,7 +72,8 @@ public final class MetalFilmProcessor {
         recipe: FilmEditRecipe,
         stats: ChannelDensityStats,
         inputIsLinear: Bool = false,
-        autoPreviewSharp: Float = 0.0
+        autoPreviewSharp: Float = 0.0,
+        ignoreCrop: Bool = false
     ) -> ShaderUniforms {
         var u = ShaderUniforms()
 
@@ -85,12 +88,14 @@ public final class MetalFilmProcessor {
             max(bR, 0.01),
             max(bG, 0.01),
             max(bB, 0.01),
-            Self.finite(stats.rtNorm995, fallback: 0.015, min: 1e-5, max: 1e4)
+            0.0
         )
 
         // Rec.2020 linear reference input (maps to 1/24 in the power-law inversion).
         // True silver B&W negatives (no C-41 orange mask) use equal (1.50, 1.50, 1.50) exponents to avoid split-toning.
+        // In explicit B&W mode, also catch purple/blue-base silver B&W stocks (e.g. T-Max/Fomapan) where baseR/baseB < 1.65.
         let neutralBW = RollAnalyzer.isNeutralSilverBW(stats)
+            || (recipe.conversionModel == .blackAndWhite && (bR / max(bB, 1e-4) < 1.65))
         let effExpR = neutralBW ? RollAnalyzer.defaultExpG : RollAnalyzer.defaultExpR
         let effExpG = RollAnalyzer.defaultExpG
         let effExpB = neutralBW ? RollAnalyzer.defaultExpG : RollAnalyzer.defaultExpB
@@ -126,16 +131,24 @@ public final class MetalFilmProcessor {
             Self.finite(Float(recipe.refExponent), fallback: 1.0, min: 0.2, max: 3.0)
         )
 
+        let useFitted = recipe.hasFittedReference || stats.hasFittedReference
+        let fExpR = recipe.hasFittedReference ? recipe.fittedExpR : stats.fittedExpR
+        let fExpG = recipe.hasFittedReference ? recipe.fittedExpG : stats.fittedExpG
+        let fExpB = recipe.hasFittedReference ? recipe.fittedExpB : stats.fittedExpB
+        let fLvlR = recipe.hasFittedReference ? recipe.fittedLevelR : stats.fittedLevelR
+        let fLvlG = recipe.hasFittedReference ? recipe.fittedLevelG : stats.fittedLevelG
+        let fLvlB = recipe.hasFittedReference ? recipe.fittedLevelB : stats.fittedLevelB
+
         u.fittedExps = SIMD4<Float>(
-            Self.finite(stats.fittedExpR, fallback: 3.85, min: 0.1, max: 25.0),
-            Self.finite(stats.fittedExpG, fallback: 2.41, min: 0.1, max: 25.0),
-            Self.finite(stats.fittedExpB, fallback: 1.65, min: 0.1, max: 25.0),
-            stats.hasFittedReference ? 1.0 : 0.0
+            Self.finite(fExpR, fallback: 3.85, min: 0.1, max: 25.0),
+            Self.finite(fExpG, fallback: 2.41, min: 0.1, max: 25.0),
+            Self.finite(fExpB, fallback: 1.65, min: 0.1, max: 25.0),
+            useFitted ? 1.0 : 0.0
         )
         u.fittedLevels = SIMD4<Float>(
-            Self.finite(stats.fittedLevelR, fallback: 0.037, min: 1e-5, max: 10.0),
-            Self.finite(stats.fittedLevelG, fallback: 0.012, min: 1e-5, max: 10.0),
-            Self.finite(stats.fittedLevelB, fallback: 0.016, min: 1e-5, max: 10.0),
+            Self.finite(fLvlR, fallback: 0.037, min: 1e-5, max: 10.0),
+            Self.finite(fLvlG, fallback: 0.012, min: 1e-5, max: 10.0),
+            Self.finite(fLvlB, fallback: 0.016, min: 1e-5, max: 10.0),
             Self.finite(Float(recipe.sharpness / 100.0), fallback: 0.0, min: -2.0, max: 2.0)
         )
 
@@ -163,7 +176,7 @@ public final class MetalFilmProcessor {
         let modelIdx: Int32
         switch recipe.conversionModel {
         case .calibratedC41: modelIdx = 0
-        case .rawTherapeePowerLaw: modelIdx = 1
+        case .softPowerLaw: modelIdx = 1
         case .blackAndWhite: modelIdx = 2
         }
 
@@ -174,14 +187,26 @@ public final class MetalFilmProcessor {
             recipe.flipHorizontal ? 1 : 0,
             turns
         )
+
+        if !ignoreCrop, let normCrop = recipe.crop?.normalized() {
+            u.cropRect = SIMD4<Float>(
+                Float(normCrop.x),
+                Float(normCrop.y),
+                Float(normCrop.w),
+                Float(normCrop.h)
+            )
+        } else {
+            u.cropRect = SIMD4<Float>(0.0, 0.0, 1.0, 1.0)
+        }
         return u
     }
 
-    /// Thread-safe: renders preview image and histogram from an immutable snapshot.
+    /// Thread-safe: renders preview image, underlying CGImage (for live export size estimation), and histogram from an immutable snapshot.
     public func renderPreviewAndHistogram(
         for item: FilmItem,
-        activeStats: ChannelDensityStats
-    ) -> (image: NSImage?, histogram: HistogramData) {
+        activeStats: ChannelDensityStats,
+        ignoreCrop: Bool = false
+    ) -> (image: NSImage?, cgImage: CGImage?, histogram: HistogramData) {
         autoreleasepool {
             // Gentle micro-contrast compensation on downscaled preview so preview crispness matches full-res export
             let isScaledRAW = (item.nativeWidth > 0 && max(item.fullWidth, item.fullHeight) < Int(Double(max(item.nativeWidth, item.nativeHeight)) * 0.75))
@@ -189,7 +214,8 @@ public final class MetalFilmProcessor {
                 recipe: item.recipe,
                 stats: activeStats,
                 inputIsLinear: false,
-                autoPreviewSharp: isScaledRAW ? 0.08 : 0.0
+                autoPreviewSharp: isScaledRAW ? 0.08 : 0.0,
+                ignoreCrop: ignoreCrop
             )
             guard let cgImage = renderBufferToCGImage(
                 inputFloats: item.fullPixelsRGBA,
@@ -197,13 +223,34 @@ public final class MetalFilmProcessor {
                 srcHeight: item.fullHeight,
                 uniforms: uniforms
             ) else {
-                return (nil, .empty)
+                return (nil, nil, .empty)
             }
 
             let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
             let hist = computeHistogram(from: cgImage)
-            return (nsImage, hist)
+            return (nsImage, cgImage, hist)
         }
+    }
+
+    /// Thread-safe: converts a 16-bit sRGB CGImage into an 8-bit 3-channel RGB sRGB CGImage (for lossless 8-bit PNG export and size calibration).
+    public func make8BitRGBImage(from cgImage: CGImage) -> CGImage? {
+        let w = cgImage.width
+        let h = cgImage.height
+        guard w > 0, h > 0 else { return nil }
+        guard let ctx = CGContext(
+            data: nil,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: displayColorSpace,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .none
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage()
     }
 
     /// Thread-safe: renders filmstrip thumbnail from the analysis buffer.
@@ -223,14 +270,14 @@ public final class MetalFilmProcessor {
     }
 
     /// Thread-safe: re-decodes file-backed items at target export resolution (with EXIF orientation; direct linear floats for RAW)
-    /// and writes JPEG or clean 3-channel 16-bit RGB TIFF with embedded sRGB ICC profile.
+    /// and writes JPEG, lossless 8-bit sRGB PNG, or clean 3-channel 16-bit RGB TIFF with embedded sRGB ICC profile.
     /// Safe to pass snapshots with empty `fullPixelsRGBA` when `item.sourceURL != nil` (never touches `fullPixelsRGBA` for file-backed items).
     /// `extraProperties` (optional) is deep-merged into TIFF/EXIF/IPTC property dictionaries before writing.
     public func exportProcessedImage(
         item: FilmItem,
         activeStats: ChannelDensityStats,
         destinationURL: URL,
-        as16BitTIFF: Bool,
+        format: ExportFormat,
         jpegQuality: Double = 0.98,
         scaleFactor: Double = 1.0,
         extraProperties: [CFString: Any]? = nil
@@ -279,7 +326,7 @@ public final class MetalFilmProcessor {
                 autoPreviewSharp: 0.0
             )
 
-            let cgImage = renderBufferToCGImage(
+            let renderedCG = renderBufferToCGImage(
                 inputFloats: exportPixels,
                 srcWidth: exportWidth,
                 srcHeight: exportHeight,
@@ -288,11 +335,21 @@ public final class MetalFilmProcessor {
             // Release source float buffer (up to 384 MB at 6000x4000) immediately before ImageIO encoder allocates
             exportPixels = []
 
-            guard let cgImage = cgImage else {
+            guard let renderedCG else {
                 throw NSError(domain: "UnmaskExport", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to render positive image"])
             }
 
-            let utType: CFString = as16BitTIFF ? (UTType.tiff.identifier as CFString) : (UTType.jpeg.identifier as CFString)
+            let cgImageToWrite: CGImage
+            if format == .png {
+                guard let rgb8 = make8BitRGBImage(from: renderedCG) else {
+                    throw NSError(domain: "UnmaskExport", code: -5, userInfo: [NSLocalizedDescriptionKey: "Failed to prepare 8-bit sRGB PNG buffer"])
+                }
+                cgImageToWrite = rgb8
+            } else {
+                cgImageToWrite = renderedCG
+            }
+
+            let utType: CFString = format.utType.identifier as CFString
             guard let dest = CGImageDestinationCreateWithURL(destinationURL as CFURL, utType, 1, nil) else {
                 throw NSError(domain: "UnmaskExport", code: -2, userInfo: [NSLocalizedDescriptionKey: "Could not create image destination at \(destinationURL.path)"])
             }
@@ -302,9 +359,10 @@ public final class MetalFilmProcessor {
             ]
             var exifDict: [CFString: Any] = [:]
             var iptcDict: [CFString: Any] = [:]
-            var properties: [CFString: Any] = [
-                kCGImageDestinationLossyCompressionQuality: min(max(jpegQuality, 0.50), 1.0)
-            ]
+            var properties: [CFString: Any] = [:]
+            if format == .jpeg {
+                properties[kCGImageDestinationLossyCompressionQuality] = min(max(jpegQuality, 0.50), 1.0)
+            }
 
             if let extra = extraProperties {
                 for (key, value) in extra {
@@ -323,15 +381,38 @@ public final class MetalFilmProcessor {
             properties[kCGImagePropertyTIFFDictionary] = tiffDict
             if !exifDict.isEmpty { properties[kCGImagePropertyExifDictionary] = exifDict }
             if !iptcDict.isEmpty { properties[kCGImagePropertyIPTCDictionary] = iptcDict }
-            if as16BitTIFF {
+            if format == .tiff16 {
                 properties[kCGImagePropertyDepth] = 16
+            } else if format == .png {
+                properties[kCGImagePropertyDepth] = 8
             }
 
-            CGImageDestinationAddImage(dest, cgImage, properties as CFDictionary)
+            CGImageDestinationAddImage(dest, cgImageToWrite, properties as CFDictionary)
             if !CGImageDestinationFinalize(dest) {
                 throw NSError(domain: "UnmaskExport", code: -3, userInfo: [NSLocalizedDescriptionKey: "Failed to finalize image file export"])
             }
         }
+    }
+
+    /// Backwards-compatible overload for `as16BitTIFF: Bool`.
+    public func exportProcessedImage(
+        item: FilmItem,
+        activeStats: ChannelDensityStats,
+        destinationURL: URL,
+        as16BitTIFF: Bool,
+        jpegQuality: Double = 0.98,
+        scaleFactor: Double = 1.0,
+        extraProperties: [CFString: Any]? = nil
+    ) throws {
+        try exportProcessedImage(
+            item: item,
+            activeStats: activeStats,
+            destinationURL: destinationURL,
+            format: as16BitTIFF ? .tiff16 : .jpeg,
+            jpegQuality: jpegQuality,
+            scaleFactor: scaleFactor,
+            extraProperties: extraProperties
+        )
     }
 
     private static func asCFDict(_ value: Any) -> [CFString: Any]? {
@@ -358,8 +439,14 @@ public final class MetalFilmProcessor {
         }
 
         let turns = Int(uniforms.modes.w)
-        let outWidth = (turns % 2 == 1) ? srcHeight : srcWidth
-        let outHeight = (turns % 2 == 1) ? srcWidth : srcHeight
+        let rotWidth = (turns % 2 == 1) ? srcHeight : srcWidth
+        let rotHeight = (turns % 2 == 1) ? srcWidth : srcHeight
+        let cropW = min(max(Double(uniforms.cropRect.z), 0.05), 1.0)
+        let cropH = min(max(Double(uniforms.cropRect.w), 0.05), 1.0)
+        let isFullCrop = uniforms.cropRect.x <= 0.001 && uniforms.cropRect.y <= 0.001
+            && uniforms.cropRect.z >= 0.999 && uniforms.cropRect.w >= 0.999
+        let outWidth = isFullCrop ? rotWidth : max(1, Int(round(Double(rotWidth) * cropW)))
+        let outHeight = isFullCrop ? rotHeight : max(1, Int(round(Double(rotHeight) * cropH)))
 
         let floatRowBytes = srcWidth * 4 * MemoryLayout<Float>.size
         let outRowBytes = outWidth * 4 * MemoryLayout<UInt16>.size
@@ -484,7 +571,7 @@ public final class MetalFilmProcessor {
 
     // MARK: - CPU Fallback (mirrors the Metal shader exactly when Metal is unavailable or >16384px)
 
-    private static func rtToneCurve2SplineCPU(_ t: Float) -> Float {
+    private static func printToneSplineCPU(_ t: Float) -> Float {
         let x = min(max(t, 0.0), 1.0)
         let x0: Float, x1: Float, y0: Float, y1: Float, m0: Float, m1: Float
         if x <= 0.0397505754 {
@@ -522,6 +609,43 @@ public final class MetalFilmProcessor {
         return t * t * (3.0 - 2.0 * t)
     }
 
+    @inline(__always)
+    private static func linToSrgbOpenCPU(_ x: Float) -> Float {
+        guard x.isFinite else { return 0.0 }
+        let c = max(x, 0.0)
+        return c <= 0.0031308 ? (12.92 * c) : (1.055 * powf(max(c, 1e-7), 1.0 / 2.4) - 0.055)
+    }
+
+    @inline(__always)
+    private static func softSubtractScalarCPU(_ x: Float, _ d: Float, _ e: Float) -> Float {
+        if d <= 1e-6 { return max(x, 0.0) }
+        let u = x - d
+        return 0.5 * (u + sqrtf(u * u + e * e))
+    }
+
+    @inline(__always)
+    private static func softShoulderScalarCPU(_ v: Float, _ knee: Float, _ ceiling: Float) -> Float {
+        if v <= knee { return v }
+        let over = v - knee
+        let head = ceiling - knee
+        return knee + head * (over / (over + head))
+    }
+
+    @inline(__always)
+    private static func softSrgbHighlightRollCPU(_ c: SIMD3<Float>, knee: Float) -> SIMD3<Float> {
+        var p = simd_max(SIMD3<Float>(c.x.isFinite ? c.x : 0.0, c.y.isFinite ? c.y : 0.0, c.z.isFinite ? c.z : 0.0), .zero)
+        let maxC = max(p.x, max(p.y, p.z))
+        if maxC <= knee { return p }
+        let Y = p.x * 0.2126 + p.y * 0.7152 + p.z * 0.0722
+        let desat = smoothstepCPU(0.90, 1.75, maxC) * 0.35
+        p = simd_mix(p, SIMD3<Float>(repeating: Y), SIMD3<Float>(repeating: desat))
+        return SIMD3<Float>(
+            softShoulderScalarCPU(p.x, knee, 0.996),
+            softShoulderScalarCPU(p.y, knee, 0.996),
+            softShoulderScalarCPU(p.z, knee, 0.996)
+        )
+    }
+
     private static func renderCPUFallback(
         inputFloats: [Float],
         srcWidth: Int,
@@ -544,7 +668,7 @@ public final class MetalFilmProcessor {
 
         let refExp = max(u.expsRGB.w, 0.2)
         let baseExps = (u.flags.z > 0.5) ? SIMD3<Float>(1.50, 1.50, 1.50) : SIMD3<Float>(2.04, 1.50, 1.29)
-        let rtExps = baseExps * refExp
+        let powerExps = baseExps * refExp
         let refMed = simd_max(SIMD3<Float>(u.medianRGB.x, u.medianRGB.y, u.medianRGB.z), SIMD3<Float>(repeating: 1e-5))
         let baseVec = simd_max(SIMD3<Float>(u.baseRGB.x, u.baseRGB.y, u.baseRGB.z), SIMD3<Float>(repeating: 0.01))
         let unclippedW = min(max(u.spanRGB.w, 0.0), 1.0)
@@ -602,11 +726,49 @@ public final class MetalFilmProcessor {
         let lw = SIMD3<Float>(0.35, 0.55, 0.10)
         let r2020Luma = SIMD3<Float>(0.2627, 0.6780, 0.0593)
         let srgbLuma = SIMD3<Float>(0.2126, 0.7152, 0.0722)
+        let panchroLuma = SIMD3<Float>(0.30, 0.60, 0.10)
+        let isNeutralBW = (u.flags.z > 0.5)
 
-        for gy in 0..<outHeight {
+        // Precompute shared Dmin-aware soft-toe shadow floor subtraction constants (frame-uniform)
+        let base2020 = simd_max(RollAnalyzer.srgbLinToRec2020(baseVec), SIMD3<Float>(repeating: 1e-5))
+        let baseFloor = simd_min(
+            SIMD3<Float>(
+                powf(base2020.x / refMed.x, -powerExps.x),
+                powf(base2020.y / refMed.y, -powerExps.y),
+                powf(base2020.z / refMed.z, -powerExps.z)
+            ) * (1.0 / 24.0),
+            SIMD3<Float>(repeating: 1e4)
+        )
+        let targetFloor: Float = (model == 2) ? 0.0032 : 0.0042
+        let drWeight = smoothstepCPU(0.50, 1.15, u.spanRGB.y)
+        let floorSub = simd_clamp(
+            simd_max(baseFloor - SIMD3<Float>(repeating: targetFloor), .zero) * (0.92 * drWeight),
+            .zero,
+            SIMD3<Float>(repeating: 0.032)
+        )
+        let toeE = simd_min(floorSub * 0.45, SIMD3<Float>(repeating: 0.0045))
+        let avgSub = simd_dot(floorSub, r2020Luma)
+        let compGain: Float = 1.0 / max(1.0 - avgSub * 1.1, 0.92)
+
+        let rotWidth = (turns % 2 == 1) ? srcHeight : srcWidth
+        let rotHeight = (turns % 2 == 1) ? srcWidth : srcHeight
+        let outWf = Float(outWidth)
+        let outHf = Float(outHeight)
+        let rotWf = Float(rotWidth)
+        let rotHf = Float(rotHeight)
+
+        for gidY in 0..<outHeight {
+            let outV = (Float(gidY) + 0.5) / outHf
+            let fullV = u.cropRect.y + outV * u.cropRect.w
+            let fullY = min(max(Int(floorf(fullV * rotHf)), 0), rotHeight - 1)
             for gidX in 0..<outWidth {
+                let outU = (Float(gidX) + 0.5) / outWf
+                let fullU = u.cropRect.x + outU * u.cropRect.z
+                let fullX = min(max(Int(floorf(fullU * rotWf)), 0), rotWidth - 1)
+
                 // Flip display-horizontally FIRST so "Flip Horizontal" always mirrors left<->right regardless of rotation
-                let gx = flip ? ((outWidth - 1) - gidX) : gidX
+                let gx = flip ? ((rotWidth - 1) - fullX) : fullX
+                let gy = fullY
                 var sx = gx
                 var sy = gy
                 if turns == 1 {
@@ -619,7 +781,7 @@ public final class MetalFilmProcessor {
                 sx = min(max(sx, 0), srcWidth - 1)
                 sy = min(max(sy, 0), srcHeight - 1)
 
-                let oIdx = (gy * outWidth + gidX) * 4
+                let oIdx = (gidY * outWidth + gidX) * 4
                 if !isConverted {
                     let sIdx = (sy * srcWidth + sx) * 4
                     var r = inputFloats[sIdx].isFinite ? inputFloats[sIdx] : 0.0
@@ -666,11 +828,21 @@ public final class MetalFilmProcessor {
                 } else {
                     let neg2020 = simd_max(RollAnalyzer.srgbLinToRec2020(negLin), SIMD3<Float>(repeating: 1e-6))
                     var inv2020 = SIMD3<Float>(
-                        powf(neg2020.x / refMed.x, -rtExps.x),
-                        powf(neg2020.y / refMed.y, -rtExps.y),
-                        powf(neg2020.z / refMed.z, -rtExps.z)
+                        powf(neg2020.x / refMed.x, -powerExps.x),
+                        powf(neg2020.y / refMed.y, -powerExps.y),
+                        powf(neg2020.z / refMed.z, -powerExps.z)
                     ) * ((1.0 / 24.0) * sharpenFactor)
                     inv2020 = simd_min(safeFinite(inv2020), SIMD3<Float>(repeating: 1e4))
+
+                    // Shared Dmin-aware soft-toe shadow floor subtraction
+                    inv2020 = simd_min(
+                        SIMD3<Float>(
+                            softSubtractScalarCPU(inv2020.x, floorSub.x, toeE.x),
+                            softSubtractScalarCPU(inv2020.y, floorSub.y, toeE.y),
+                            softSubtractScalarCPU(inv2020.z, floorSub.z, toeE.z)
+                        ) * compGain,
+                        SIMD3<Float>(repeating: 1e4)
+                    )
 
                     if doWB { inv2020 *= wbNorm }
                     inv2020 *= expGain
@@ -678,21 +850,21 @@ public final class MetalFilmProcessor {
 
                     let outPrimary: SIMD3<Float>
                     if model == 1 {
-                        let over = simd_max(inv2020 - SIMD3<Float>(repeating: 0.55), .zero)
-                        let soft2020 = simd_min(inv2020, SIMD3<Float>(repeating: 0.55)) + over / (SIMD3<Float>(repeating: 1.0) + over / 0.45)
-                        func softToe(_ c: Float) -> Float {
-                            let g = RollAnalyzer.linToSrgb(c)
-                            return RollAnalyzer.srgbToLin(min(max((g * g / (g + 0.025)) * 1.025, 0.0), 1.0))
+                        func applySoftCurve(_ c: Float) -> Float {
+                            let g = softShoulderScalarCPU(linToSrgbOpenCPU(c) / 0.8854460194, 0.58, 1.0)
+                            let lifted: Float = g <= 0.0 ? 0.0 : powf(max(g, 1e-7), 0.88)
+                            let blended = min(max(0.55 * lifted + 0.45 * printToneSplineCPU(g), 0.0), 1.0)
+                            return RollAnalyzer.srgbToLin(blended)
                         }
-                        let wC = SIMD3<Float>(softToe(soft2020.x), softToe(soft2020.y), softToe(soft2020.z))
-                        outPrimary = simd_clamp(RollAnalyzer.rec2020ToSrgbLin(wC), .zero, SIMD3<Float>(repeating: 1.0))
+                        let wC = SIMD3<Float>(applySoftCurve(inv2020.x), applySoftCurve(inv2020.y), applySoftCurve(inv2020.z))
+                        outPrimary = softSrgbHighlightRollCPU(RollAnalyzer.rec2020ToSrgbLin(wC), knee: 0.85)
                     } else {
-                        func rtCurve(_ c: Float) -> Float {
-                            let g = min(RollAnalyzer.linToSrgb(c) / 0.8854460194, 1.0)
-                            return RollAnalyzer.srgbToLin(rtToneCurve2SplineCPU(g))
+                        func applyPrintCurve(_ c: Float) -> Float {
+                            let g = softShoulderScalarCPU(linToSrgbOpenCPU(c) / 0.8854460194, 0.90, 1.0)
+                            return RollAnalyzer.srgbToLin(printToneSplineCPU(g))
                         }
-                        let wC = SIMD3<Float>(rtCurve(inv2020.x), rtCurve(inv2020.y), rtCurve(inv2020.z))
-                        outPrimary = simd_clamp(RollAnalyzer.rec2020ToSrgbLin(wC), .zero, SIMD3<Float>(repeating: 1.0))
+                        let wC = SIMD3<Float>(applyPrintCurve(inv2020.x), applyPrintCurve(inv2020.y), applyPrintCurve(inv2020.z))
+                        outPrimary = softSrgbHighlightRollCPU(RollAnalyzer.rec2020ToSrgbLin(wC), knee: 0.85)
                     }
 
                     if unclippedW < 0.999 {
@@ -725,7 +897,8 @@ public final class MetalFilmProcessor {
                 }
 
                 if model == 2 {
-                    let luma = simd_dot(simd_clamp(outLin, .zero, SIMD3<Float>(repeating: 1.0)), srgbLuma)
+                    let bwWeights = isNeutralBW ? srgbLuma : panchroLuma
+                    let luma = simd_dot(simd_clamp(outLin, .zero, SIMD3<Float>(repeating: 1.0)), bwWeights)
                     outLin = SIMD3<Float>(repeating: luma)
                 } else if abs(satAdj) > 1e-5 {
                     let luma = simd_dot(simd_clamp(outLin, .zero, SIMD3<Float>(repeating: 1.0)), srgbLuma)
@@ -737,6 +910,12 @@ public final class MetalFilmProcessor {
                     RollAnalyzer.linToSrgb(outLin.y),
                     RollAnalyzer.linToSrgb(outLin.z)
                 )
+
+                if model == 2 {
+                    let l0 = applyScurveCPU(rgb.x, strength: 0.12, inflection: 0.38)
+                    let l1 = softShoulderScalarCPU(l0, 0.92, 0.996)
+                    rgb = SIMD3<Float>(repeating: l1)
+                }
 
                 if abs(contrast) > 1e-5 {
                     if contrast > 0 {
@@ -769,24 +948,28 @@ public final class MetalFilmProcessor {
         }
     }
 
-    private func computeHistogram(from cgImage: CGImage) -> HistogramData {
+    internal func computeHistogram(from cgImage: CGImage) -> HistogramData {
         let histW = 160
         let histH = 120
         var rawBytes = Array<UInt8>(repeating: 0, count: histW * histH * 4)
 
-        guard let context = CGContext(
-            data: &rawBytes,
-            width: histW,
-            height: histH,
-            bitsPerComponent: 8,
-            bytesPerRow: histW * 4,
-            space: displayColorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            return .empty
+        let drew = rawBytes.withUnsafeMutableBytes { rawBuf -> Bool in
+            guard let base = rawBuf.baseAddress,
+                  let context = CGContext(
+                      data: base,
+                      width: histW,
+                      height: histH,
+                      bitsPerComponent: 8,
+                      bytesPerRow: histW * 4,
+                      space: displayColorSpace,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else {
+                return false
+            }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: histW, height: histH))
+            return true
         }
-
-        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: histW, height: histH))
+        guard drew else { return .empty }
 
         var rBins = Array<Float>(repeating: 0, count: 64)
         var gBins = Array<Float>(repeating: 0, count: 64)
@@ -798,12 +981,26 @@ public final class MetalFilmProcessor {
         let y0 = Int(Double(histH) * 0.06)
         let y1 = Int(Double(histH) * 0.94)
 
+        // Exclude near-white inverted film-holder surround in the outer 18% perimeter band while preserving
+        // true interior highlights inside the central 64%.
+        let innerX0 = Int(Double(histW) * 0.18)
+        let innerX1 = Int(Double(histW) * 0.82)
+        let innerY0 = Int(Double(histH) * 0.18)
+        let innerY1 = Int(Double(histH) * 0.82)
+
         for y in y0..<y1 {
             for x in x0..<x1 {
                 let idx = (y * histW + x) * 4
-                let r = Int(rawBytes[idx]) >> 2
-                let g = Int(rawBytes[idx + 1]) >> 2
-                let b = Int(rawBytes[idx + 2]) >> 2
+                let r8 = rawBytes[idx]
+                let g8 = rawBytes[idx + 1]
+                let b8 = rawBytes[idx + 2]
+                let inPerimeter = (x < innerX0 || x >= innerX1 || y < innerY0 || y >= innerY1)
+                if inPerimeter && r8 >= 250 && g8 >= 250 && b8 >= 250 {
+                    continue
+                }
+                let r = Int(r8) >> 2
+                let g = Int(g8) >> 2
+                let b = Int(b8) >> 2
                 let l = min(63, max(0, (r * 30 + g * 59 + b * 11) / 100))
 
                 rBins[r] += 1
@@ -829,14 +1026,14 @@ public final class MetalFilmProcessor {
         return HistogramData(redBins: rBins, greenBins: gBins, blueBins: bBins, lumaBins: lBins)
     }
 
-    // MARK: - Metal Compute Shader (Camera-Agnostic RawTherapee Rec.2020 Power-Law Engine)
+    // MARK: - Metal Compute Shader (Camera-Agnostic Rec.2020 Power-Law Film Inversion Engine)
     private static let metalShaderSource = """
     #include <metal_stdlib>
     using namespace metal;
 
     struct ShaderUniforms {
-        float4 baseRGB;      // baseR, baseG, baseB, rtNorm995
-        float4 medianRGB;    // medianR, medianG, medianB (linear Rec.2020 RefInput), hasCustomBase
+        float4 baseRGB;      // baseR, baseG, baseB, pad
+        float4 medianRGB;    // medianR, medianG, medianB (linear Rec.2020 transmittance median), hasCustomBase
         float4 spanRGB;      // spanR, spanG, spanB, redUnclippedRatio
         float4 expsRGB;      // expR, expG, expB, refExponent
         float4 fittedExps;   // fittedExpR, fittedExpG, fittedExpB, hasFittedReference
@@ -845,6 +1042,7 @@ public final class MetalFilmProcessor {
         float4 color;        // blacks, temperature, tint, saturation
         float4 flags;        // inputIsLinear, autoPreviewSharp, isNeutralSilverBW, 0
         int4 modes;          // conversionModel, isConverted, flipHorizontal, rotationQuarterTurns
+        float4 cropRect;     // cropX, cropY, cropW, cropH
     };
 
     inline float3 safeFinite(float3 x) {
@@ -871,8 +1069,44 @@ public final class MetalFilmProcessor {
     inline float3 linToSrgb(float3 x) {
         float3 c = clamp(safeFinite(x), 0.0f, 1.0f);
         float3 lo = 12.92f * c;
-        float3 hi = 1.055f * pow(c, float3(1.0f / 2.4f)) - 0.055f;
+        float3 hi = 1.055f * pow(max(c, float3(1e-7f)), float3(1.0f / 2.4f)) - 0.055f;
         return select(hi, lo, c <= 0.0031308f);
+    }
+
+    inline float3 linToSrgbOpen(float3 x) {
+        float3 c = max(safeFinite(x), float3(0.0f));
+        float3 lo = 12.92f * c;
+        float3 hi = 1.055f * pow(max(c, float3(1e-7f)), float3(1.0f / 2.4f)) - 0.055f;
+        return select(hi, lo, c <= 0.0031308f);
+    }
+
+    inline float3 softSubtract(float3 x, float3 d, float3 e) {
+        float3 u = x - d;
+        float3 ss = 0.5f * (u + sqrt(u * u + e * e));
+        return select(ss, max(x, float3(0.0f)), d <= 1e-6f);
+    }
+
+    inline float3 softShoulder(float3 v, float knee, float ceiling) {
+        float3 over = max(v - float3(knee), float3(0.0f));
+        float head = ceiling - knee;
+        return min(v, float3(knee)) + head * (over / (over + float3(head)));
+    }
+
+    inline float softShoulderScalar(float v, float knee, float ceiling) {
+        if (v <= knee) return v;
+        float over = v - knee;
+        float head = ceiling - knee;
+        return knee + head * (over / (over + head));
+    }
+
+    inline float3 softSrgbHighlightRoll(float3 c, float knee) {
+        float3 p = max(safeFinite(c), float3(0.0f));
+        float maxC = max(p.r, max(p.g, p.b));
+        if (maxC <= knee) return p;
+        float Y = dot(p, float3(0.2126f, 0.7152f, 0.0722f));
+        float desat = smoothstep(0.90f, 1.75f, maxC) * 0.35f;
+        p = mix(p, float3(Y), desat);
+        return softShoulder(p, knee, 0.996f);
     }
 
     inline float3 decodeNeg(float3 raw, float inputIsLinear) {
@@ -901,9 +1135,9 @@ public final class MetalFilmProcessor {
         return select(low, high, x > inflection);
     }
 
-    // RawTherapee 5.13 Exposure > Tone Curve 2 (natural cubic spline, DCT_Spline, in sRGB-gamma working space)
+    // Calibrated natural cubic print-tone spline in sRGB-gamma working space
     // Control points: (0, 0), (0.0397505754, 0.0201717714), (0.5466974543, 0.6941997473), (1, 1)
-    inline float rtToneCurve2Spline(float t) {
+    inline float printToneSpline(float t) {
         float x = clamp(t, 0.0f, 1.0f);
         float x0, x1, y0, y1, m0, m1;
         if (x <= 0.0397505754f) {
@@ -926,12 +1160,12 @@ public final class MetalFilmProcessor {
         return clamp(val, 0.0f, 1.0f);
     }
 
-    inline float3 rtToneCurve2(float3 g) {
-        return float3(rtToneCurve2Spline(g.x), rtToneCurve2Spline(g.y), rtToneCurve2Spline(g.z));
+    inline float3 printToneCurve(float3 g) {
+        return float3(printToneSpline(g.x), printToneSpline(g.y), printToneSpline(g.z));
     }
 
     // Pre-clip monotonic Highlights recovery / boost + hue-preserving Shadows lift / deepen in linear light
-    // Calibrated for RawTherapee's 1/24 (~0.042) median -> 0.76 clip working scale
+    // Calibrated for the 1/24 (~0.042) linear midtone anchor -> 0.76 highlight clip working scale
     inline float3 applyHighlightsShadows(float3 lin, float hAdj, float sAdj, float3 lumaW) {
         float3 c = min(max(safeFinite(lin), float3(0.0f)), float3(1e4f));
         if (abs(hAdj) > 1e-5f) {
@@ -966,14 +1200,24 @@ public final class MetalFilmProcessor {
 
         uint inW = inTex.get_width();
         uint inH = inTex.get_height();
+        int turns = u.modes.w;
+        uint rotW = (turns == 1 || turns == 3) ? inH : inW;
+        uint rotH = (turns == 1 || turns == 3) ? inW : inH;
+
+        // Map cropped output pixel center into full post-rotation/flip pixel grid
+        float outU = (float(gid.x) + 0.5f) / float(outW);
+        float outV = (float(gid.y) + 0.5f) / float(outH);
+        float fullU = u.cropRect.x + outU * u.cropRect.z;
+        float fullV = u.cropRect.y + outV * u.cropRect.w;
+        int fullX = clamp(int(floor(fullU * float(rotW))), 0, int(rotW) - 1);
+        int fullY = clamp(int(floor(fullV * float(rotH))), 0, int(rotH) - 1);
 
         // Flip display-horizontally FIRST so "Flip Horizontal" always mirrors left<->right regardless of rotation
-        uint gx = (u.modes.z == 1) ? ((outW - 1u) - gid.x) : gid.x;
-        uint gy = gid.y;
+        uint gx = (u.modes.z == 1) ? ((rotW - 1u) - uint(fullX)) : uint(fullX);
+        uint gy = uint(fullY);
 
         uint sx = gx;
         uint sy = gy;
-        int turns = u.modes.w;
         if (turns == 1) {
             sx = gy;
             sy = (inH - 1u) - gx;
@@ -1022,8 +1266,10 @@ public final class MetalFilmProcessor {
         }
 
         // Precompute luminance-preserving White Balance gains (in Rec.2020) and Exposure
-        const float3 r2020Luma = float3(0.2627f, 0.6780f, 0.0593f);
-        const float3 srgbLuma  = float3(0.2126f, 0.7152f, 0.0722f);
+        const float3 r2020Luma   = float3(0.2627f, 0.6780f, 0.0593f);
+        const float3 srgbLuma    = float3(0.2126f, 0.7152f, 0.0722f);
+        const float3 panchroLuma = float3(0.30f, 0.60f, 0.10f);
+        bool isNeutralBW = (u.flags.z > 0.5f);
         float temp = u.color.y * 0.35f;
         float tint = u.color.z * 0.30f;
         bool doWB = (abs(temp) > 1e-5f || abs(tint) > 1e-5f);
@@ -1049,19 +1295,31 @@ public final class MetalFilmProcessor {
             outLin = applyHighlightsShadows(outLin, hAdj, sAdj, srgbLuma);
             outLin = clamp(outLin, 0.0f, 1.0f);
         } else {
-            // Camera-agnostic Rec.2020 Working-Space Film Negative Inversion (RawTherapee 5.13 exact math):
+            // Camera-agnostic Rec.2020 Working-Space Film Negative Inversion (v0.3.3):
             //   1. Linear sRGB -> Linear Rec.2020
-            //   2. Per-channel power law normalised to frame (or roll) Rec.2020 median -> RefOutput = 1/24
-            //   3. Linear-light WB, Exposure, Highlights (pre-clip recovery), Shadows (hue-preserving)
-            //   4. Mode 0/2: RT Tone Curve 1 + Natural Cubic Spline Tone Curve 2 in sRGB-gamma Rec.2020
-            //      Mode 1:   Soft filmic shoulder rolloff + gentle shadow toe (maximum highlight latitude)
-            //   5. Linear Rec.2020 -> Linear sRGB
+            //   2. Per-channel power law normalised to frame (or roll) Rec.2020 transmittance median -> 1/24 midtone anchor
+            //   3. Shared Dmin-aware soft-toe shadow floor subtraction (spanG-gated for flat pastel crops)
+            //   4. Linear-light WB, Exposure, Highlights (pre-clip recovery), Shadows (hue-preserving)
+            //   5. Mode 0/2: Extended sRGB + 0.90 highlight shoulder + natural cubic print-tone spline
+            //      Mode 1:   Exposure-matched Soft curve (0.58 shoulder + 0.55*pow(g,0.88) + 0.45*spline)
+            //   6. Linear Rec.2020 -> Linear sRGB + gamut-safe highlight rolloff above 0.85
             float3 neg2020 = max(srgbLinToRec2020(negLin), float3(1e-6f));
             float3 refMed  = max(u.medianRGB.xyz, float3(1e-5f));
-            float3 baseExps = (u.flags.z > 0.5f) ? float3(1.50f, 1.50f, 1.50f) : float3(2.04f, 1.50f, 1.29f);
-            float3 rtExps  = baseExps * refExp;
-            float3 inv2020 = ((1.0f / 24.0f) * sharpenFactor) * pow(neg2020 / refMed, -rtExps);
+            float3 baseExps = isNeutralBW ? float3(1.50f, 1.50f, 1.50f) : float3(2.04f, 1.50f, 1.29f);
+            float3 powerExps = baseExps * refExp;
+            float3 inv2020 = ((1.0f / 24.0f) * sharpenFactor) * pow(neg2020 / refMed, -powerExps);
             inv2020 = min(safeFinite(inv2020), float3(1e4f));
+
+            // Shared Dmin-aware soft-toe shadow floor subtraction
+            float3 base2020 = max(srgbLinToRec2020(max(u.baseRGB.xyz, float3(0.01f))), float3(1e-5f));
+            float3 baseFloor = min((1.0f / 24.0f) * pow(base2020 / refMed, -powerExps), float3(1e4f));
+            float targetFloor = (u.modes.x == 2) ? 0.0032f : 0.0042f;
+            float drWeight = smoothstep(0.50f, 1.15f, u.spanRGB.y);
+            float3 floorSub = clamp(max(baseFloor - float3(targetFloor), float3(0.0f)) * (0.92f * drWeight), float3(0.0f), float3(0.032f));
+            float3 toeE = min(floorSub * 0.45f, float3(0.0045f));
+            float avgSub = dot(floorSub, r2020Luma);
+            float compGain = 1.0f / max(1.0f - avgSub * 1.1f, 0.92f);
+            inv2020 = min(softSubtract(inv2020, floorSub, toeE) * compGain, float3(1e4f));
 
             if (doWB) { inv2020 *= wbNorm; }
             inv2020 *= expGain;
@@ -1069,18 +1327,16 @@ public final class MetalFilmProcessor {
 
             float3 outPrimary;
             if (u.modes.x == 1) {
-                // Mode 1: Colour (Soft) — smooth filmic highlight shoulder above 0.55 linear + gentle black anchor
-                float3 over = max(inv2020 - float3(0.55f), float3(0.0f));
-                float3 soft2020 = min(inv2020, float3(0.55f)) + over / (float3(1.0f) + over / 0.45f);
-                float3 gSoft = linToSrgb(clamp(soft2020, 0.0f, 1.0f));
-                gSoft = clamp((gSoft * gSoft / (gSoft + 0.025f)) * 1.025f, 0.0f, 1.0f);
-                outPrimary = clamp(rec2020ToSrgbLin(srgbToLin(gSoft)), 0.0f, 1.0f);
+                // Mode 1: Exposure-matched Soft editorial matte print curve
+                float3 gSoft = softShoulder(linToSrgbOpen(inv2020) / 0.8854460194f, 0.58f, 1.0f);
+                float3 lifted = select(pow(max(gSoft, float3(1e-7f)), float3(0.88f)), float3(0.0f), gSoft <= 0.0f);
+                gSoft = clamp(0.55f * lifted + 0.45f * printToneCurve(gSoft), 0.0f, 1.0f);
+                outPrimary = softSrgbHighlightRoll(rec2020ToSrgbLin(srgbToLin(gSoft)), 0.85f);
             } else {
-                // Mode 0 (Default) & Mode 2 (B&W): Exact RawTherapee Tone Curve 1 + Spline Tone Curve 2
-                float3 g2020 = linToSrgb(clamp(inv2020, 0.0f, 1.0f));
-                g2020 = min(g2020 / 0.8854460194f, float3(1.0f));
-                g2020 = rtToneCurve2(g2020);
-                outPrimary = clamp(rec2020ToSrgbLin(srgbToLin(g2020)), 0.0f, 1.0f);
+                // Mode 0 (Colour) & Mode 2 (B&W): Highlight headroom scale + 0.90 shoulder + natural cubic print-tone spline
+                float3 g2020 = softShoulder(linToSrgbOpen(inv2020) / 0.8854460194f, 0.90f, 1.0f);
+                g2020 = printToneCurve(g2020);
+                outPrimary = softSrgbHighlightRoll(rec2020ToSrgbLin(srgbToLin(g2020)), 0.85f);
             }
 
             // Fallback ONLY for heavily clipped Red 8-bit JPEG scans (unclippedWeight == 1.0 for all RAW/16-bit scans)
@@ -1114,9 +1370,10 @@ public final class MetalFilmProcessor {
             outLin = outLin + bAdj * 0.025f * (float3(1.0f) - clamp(outLin * 4.0f, 0.0f, 1.0f));
         }
 
-        // 4. B&W Luminance or Linear-Light Saturation
+        // 4. B&W Panchromatic/Neutral Luminance or Linear-Light Saturation
         if (u.modes.x == 2) {
-            float lumaLin = dot(clamp(outLin, 0.0f, 1.0f), srgbLuma);
+            float3 bwWeights = isNeutralBW ? srgbLuma : panchroLuma;
+            float lumaLin = dot(clamp(outLin, 0.0f, 1.0f), bwWeights);
             outLin = float3(lumaLin);
         } else if (abs(u.color.w) > 1e-5f) {
             float lumaLin = dot(clamp(outLin, 0.0f, 1.0f), srgbLuma);
@@ -1124,8 +1381,14 @@ public final class MetalFilmProcessor {
             outLin = max(mix(float3(lumaLin), outLin, satFactor), float3(0.0f));
         }
 
-        // 5. Display sRGB encoding + mostly luminance-preserving Contrast S-curve
+        // 5. Display sRGB encoding + Silver-Gelatin Grade 2.5 print curve (B&W) + user Contrast S-curve
         float3 rgb = linToSrgb(clamp(outLin, 0.0f, 1.0f));
+
+        if (u.modes.x == 2) {
+            float l = applyScurve(float3(rgb.x), 0.12f, 0.38f).x;
+            l = softShoulderScalar(l, 0.92f, 0.996f);
+            rgb = float3(l);
+        }
 
         float contrast = u.tonal.y;
         if (abs(contrast) > 1e-5f) {

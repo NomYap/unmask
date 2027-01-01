@@ -10,6 +10,8 @@ import simd
 enum BackgroundQueues {
     /// RAW/TIFF/JPEG decoding (import + on-demand re-decode of evicted preview buffers)
     static let decode = DispatchQueue(label: "org.unmaskfilm.decode", qos: .userInitiated, attributes: .concurrent)
+    /// Caps concurrent heavy CIRAWFilter/image decodes so rapid arrow scrubbing never spikes RAM
+    static let decodeLimit = DispatchSemaphore(value: 2)
     /// Interactive preview renders (serial; the view model coalesces requests so only one is ever queued)
     static let preview = DispatchQueue(label: "org.unmaskfilm.preview", qos: .userInteractive)
     /// Filmstrip thumbnails
@@ -57,8 +59,78 @@ public struct RecentRollEntry: Identifiable, Equatable {
     }
 }
 
+/// Supported export formats (matching Web Studio v0.3.2).
+public enum ExportFormat: String, CaseIterable, Codable, Identifiable {
+    case jpeg
+    case tiff16
+    case png
+
+    public var id: String { rawValue }
+
+    public var pickerLabel: String {
+        switch self {
+        case .jpeg: return "JPEG"
+        case .tiff16: return "16-bit TIFF"
+        case .png: return "PNG"
+        }
+    }
+
+    public var exportButtonTitle: String {
+        switch self {
+        case .jpeg: return "Export JPEG"
+        case .tiff16: return "Export 16-bit TIFF"
+        case .png: return "Export PNG"
+        }
+    }
+
+    public var fileExtension: String {
+        switch self {
+        case .jpeg: return "jpg"
+        case .tiff16: return "tif"
+        case .png: return "png"
+        }
+    }
+
+    public var utType: UTType {
+        switch self {
+        case .jpeg: return .jpeg
+        case .tiff16: return .tiff
+        case .png: return .png
+        }
+    }
+}
+
+/// Interactive crop aspect-ratio presets.
+public enum CropAspect: String, CaseIterable, Identifiable {
+    case free
+    case r3_2
+    case r4_5
+    case r1_1
+    case original
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .free: return "Free"
+        case .r3_2: return "3:2"
+        case .r4_5: return "4:5"
+        case .r1_1: return "1:1"
+        case .original: return "Original"
+        }
+    }
+}
+
+/// Interactive crop drag handle target (zero @State in SwiftUI views).
+public enum CropDragHandle: Equatable {
+    case move
+    case nw, ne, sw, se
+    case n, s, w, e
+}
+
 private enum PrefKey {
     static let migratedFromPositiv = "unmask.migration.fromPositivV1"
+    static let exportFormat = "unmask.export.format"
     static let exportTIFF = "unmask.export.as16BitTIFF"
     static let exportQuality = "unmask.export.qualityPercent"
     static let exportScale = "unmask.export.scalePercent"
@@ -89,7 +161,7 @@ public final class FilmRollViewModel: ObservableObject {
     /// All selected frames (always contains the primary frame when one exists)
     @Published public var selectedIDs: Set<UUID> = []
 
-    // MARK: Roll Analysis (opt-in; default OFF so per-frame RT matching is the default)
+    // MARK: Roll Analysis (opt-in; default OFF so per-frame automatic balancing is the default)
     @Published public var useRollAnalysis: Bool = false
     @Published public private(set) var rollAnalysis: RollAnalysis = RollAnalysis()
 
@@ -103,9 +175,13 @@ public final class FilmRollViewModel: ObservableObject {
     @Published public var isPickingFilmBase: Bool = false
     @Published public var isHoveringPreview: Bool = false
     @Published public var holdingBeforePreview: Bool = false
+    @Published public var isCropping: Bool = false
+    @Published public var draftCrop: CropRect = .full
+    @Published public var cropAspect: CropAspect = .free
     @Published public var zoomScale: CGFloat = 1.0
     @Published public var isDropTargeted: Bool = false
     @Published public var statusBannerMessage: String = FilmRollViewModel.defaultStatusMessage
+    @Published public private(set) var exportSizeRevision: Int = 0
 
     // MARK: Background activity & recents
     @Published public private(set) var importActivity: BackgroundActivity?
@@ -122,14 +198,28 @@ public final class FilmRollViewModel: ObservableObject {
     @Published public private(set) var copiedRecipe: FilmEditRecipe?
 
     // MARK: Export preferences (persisted; JPEG is the primary default)
-    @Published public var exportAs16BitTIFF: Bool = false {
-        didSet { UserDefaults.standard.set(exportAs16BitTIFF, forKey: PrefKey.exportTIFF) }
+    @Published public var exportFormat: ExportFormat = .jpeg {
+        didSet {
+            UserDefaults.standard.set(exportFormat.rawValue, forKey: PrefKey.exportFormat)
+            UserDefaults.standard.set(exportFormat == .tiff16, forKey: PrefKey.exportTIFF)
+            scheduleExportSizeEstimate()
+        }
+    }
+    public var exportAs16BitTIFF: Bool {
+        get { exportFormat == .tiff16 }
+        set { exportFormat = newValue ? .tiff16 : .jpeg }
     }
     @Published public var exportQualityPercent: Double = 98.0 {
-        didSet { UserDefaults.standard.set(exportQualityPercent, forKey: PrefKey.exportQuality) }
+        didSet {
+            UserDefaults.standard.set(exportQualityPercent, forKey: PrefKey.exportQuality)
+            scheduleExportSizeEstimate()
+        }
     }
     @Published public var exportScalePercent: Double = 100.0 {
-        didSet { UserDefaults.standard.set(exportScalePercent, forKey: PrefKey.exportScale) }
+        didSet {
+            UserDefaults.standard.set(exportScalePercent, forKey: PrefKey.exportScale)
+            scheduleExportSizeEstimate()
+        }
     }
     /// Tokens: {name} source file name, {n} frame number (01, 02…), {stock} film stock, {date} yyyy-MM-dd
     @Published public var exportFilenameTemplate: String = FilmRollViewModel.defaultFilenameTemplate {
@@ -171,14 +261,31 @@ public final class FilmRollViewModel: ObservableObject {
     private var renderInFlight = false
     private var renderPending = false
     private var currentPreviewItemID: UUID?
+    private var currentPreviewCGImage: CGImage?
+    private var currentPreviewWasUncropped = false
+
+    private struct SizeSample {
+        let bytes: Double
+        let prevArea: Double
+        let quality: Int
+    }
+    private var sizeSamples: [String: SizeSample] = [:]
+    private var lastFormatSamples: [String: SizeSample] = [:]
+    private var sizeSampleTask: Task<Void, Never>?
+
+    private var cropDragStartRect: CropRect?
+    private var cropDragHandle: CropDragHandle?
 
     /// Most-recently-viewed frames whose 2560px preview buffers stay in memory (most recent last)
     private var residentOrder: [UUID] = []
     private let maxResidentFrames = 10
-    private var reloadingIDs = Set<UUID>()
+    private var reloadTokens: [UUID: Int] = [:]
+    private var nextReloadToken: Int = 0
+    private var reloadTasks: [UUID: Task<Void, Never>] = [:]
     private var failedReloadIDs = Set<UUID>()
 
     private var thumbnailVersions: [UUID: Int] = [:]
+    private var thumbnailRefreshTask: Task<Void, Never>?
 
     private var pendingSidecarIDs = Set<UUID>()
     private var sidecarFlushTask: Task<Void, Never>?
@@ -234,7 +341,12 @@ public final class FilmRollViewModel: ObservableObject {
     public init() {
         let d = UserDefaults.standard
         Self.migrateLegacyPreferencesIfNeeded(in: d)
-        if d.object(forKey: PrefKey.exportTIFF) != nil { exportAs16BitTIFF = d.bool(forKey: PrefKey.exportTIFF) }
+        if let rawFmt = d.string(forKey: PrefKey.exportFormat),
+           let parsedFmt = ExportFormat(rawValue: rawFmt) {
+            exportFormat = parsedFmt
+        } else if d.object(forKey: PrefKey.exportTIFF) != nil {
+            exportFormat = d.bool(forKey: PrefKey.exportTIFF) ? .tiff16 : .jpeg
+        }
         if d.object(forKey: PrefKey.exportQuality) != nil {
             exportQualityPercent = min(max(d.double(forKey: PrefKey.exportQuality), 50), 100)
         }
@@ -292,13 +404,161 @@ public final class FilmRollViewModel: ObservableObject {
         (items.firstIndex(where: { $0.id == item.id }) ?? 0) + 1
     }
 
-    /// Export pixel dimensions for `item` at the current scale, accounting for 90°/270° rotation.
-    public func outputDimensions(for item: FilmItem, scale: Double? = nil) -> (width: Int, height: Int) {
+    /// Export pixel dimensions for `item` at the current scale, accounting for rotation and active crop.
+    public func outputDimensions(
+        for item: FilmItem,
+        scale: Double? = nil,
+        ignoreCrop: Bool = false,
+        useDraftCrop: Bool = false
+    ) -> (width: Int, height: Int) {
         let s = scale ?? (exportScalePercent / 100.0)
-        let w = max(1, Int(round(Double(item.nativeWidth) * s)))
-        let h = max(1, Int(round(Double(item.nativeHeight) * s)))
         let turns = ((item.recipe.rotationQuarterTurns % 4) + 4) % 4
-        return turns % 2 == 1 ? (h, w) : (w, h)
+        let rotW = (turns % 2 == 1) ? item.nativeHeight : item.nativeWidth
+        let rotH = (turns % 2 == 1) ? item.nativeWidth : item.nativeHeight
+        let scaledW = (s >= 0.995 && s <= 1.005) ? rotW : max(1, Int(round(Double(rotW) * s)))
+        let scaledH = (s >= 0.995 && s <= 1.005) ? rotH : max(1, Int(round(Double(rotH) * s)))
+        if ignoreCrop { return (scaledW, scaledH) }
+        let activeCrop: CropRect? = (useDraftCrop && isCropping && selectedItem?.id == item.id)
+            ? draftCrop.normalized()
+            : item.recipe.crop?.normalized()
+        guard let crop = activeCrop else { return (scaledW, scaledH) }
+        return (
+            max(1, Int(round(Double(scaledW) * crop.w))),
+            max(1, Int(round(Double(scaledH) * crop.h)))
+        )
+    }
+
+    /// Native 100%-scale pixel dimensions of the current draft crop for the live crop overlay pill.
+    public func draftCropPixelDimensions(for item: FilmItem) -> (width: Int, height: Int) {
+        outputDimensions(for: item, scale: 1.0, ignoreCrop: false, useDraftCrop: true)
+    }
+
+    /// Formats a byte count in decimal MB/KB matching macOS Finder and Web Studio.
+    nonisolated public static func formatFileSize(_ bytes: Double, approximate: Bool) -> String {
+        guard bytes.isFinite, bytes > 0 else { return "" }
+        let prefix = approximate ? "~" : ""
+        if bytes >= 1_000_000 {
+            return String(format: "%@%.1f MB", prefix, bytes / 1_000_000.0)
+        }
+        return "\(prefix)\(max(1, Int(round(bytes / 1_000.0)))) KB"
+    }
+
+    private func cropCacheKey(_ crop: CropRect?) -> String {
+        guard let c = crop?.normalized() else { return "full" }
+        return String(format: "%.3f,%.3f,%.3f,%.3f", c.x, c.y, c.w, c.h)
+    }
+
+    /// Live calibrated output dimensions + estimated file size for the Export panel.
+    public func estimatedExportMetaText(for item: FilmItem) -> String {
+        _ = exportSizeRevision
+        let dims = outputDimensions(for: item, useDraftCrop: true)
+        let est = estimateSingleFrameBytes(for: item, outWidth: dims.width, outHeight: dims.height)
+        let sizeText = Self.formatFileSize(est.bytes, approximate: est.approximate)
+        return sizeText.isEmpty
+            ? "\(dims.width) × \(dims.height) px"
+            : "\(dims.width) × \(dims.height) px · \(sizeText)"
+    }
+
+    public func estimateSingleFrameBytes(for item: FilmItem, outWidth: Int, outHeight: Int) -> (bytes: Double, approximate: Bool) {
+        let outArea = Double(max(1, outWidth * outHeight))
+        if exportFormat == .tiff16 {
+            return (outArea * 6.0 + 4096.0, false)
+        }
+        let q = Int(round(exportQualityPercent))
+        let activeCrop: CropRect? = (isCropping && selectedItem?.id == item.id)
+            ? draftCrop.normalized()
+            : item.recipe.crop?.normalized()
+        let exactKey = "\(item.id.uuidString)|\(exportFormat.rawValue)|\(exportFormat == .jpeg ? q : 0)|\(cropCacheKey(activeCrop))"
+        let exp = (exportFormat == .jpeg) ? 0.92 : 0.95
+
+        if let sample = sizeSamples[exactKey], sample.prevArea > 0 {
+            return (max(4096.0, sample.bytes * pow(outArea / sample.prevArea, exp)), true)
+        }
+
+        let fallbackKey = "\(item.id.uuidString)|\(exportFormat.rawValue)"
+        if let prev = lastFormatSamples[fallbackKey], prev.prevArea > 0 {
+            var scaled = prev.bytes * pow(outArea / prev.prevArea, exp)
+            if exportFormat == .jpeg && prev.quality != q {
+                let qNow = Foundation.exp(Double(q - 80) * 0.048)
+                let qOld = Foundation.exp(Double(prev.quality - 80) * 0.048)
+                scaled *= qNow / max(qOld, 1e-6)
+            }
+            return (max(4096.0, scaled), true)
+        }
+
+        if exportFormat == .png {
+            return (max(4096.0, outArea * 1.9), true)
+        }
+        let jpegBpp = 0.14 * Foundation.exp(Double(q - 75) * 0.048)
+        return (max(4096.0, outArea * jpegBpp), true)
+    }
+
+    private func invalidateSizeSamples(for ids: [UUID]) {
+        let prefixes = ids.map { $0.uuidString + "|" }
+        sizeSamples = sizeSamples.filter { key, _ in !prefixes.contains(where: { key.hasPrefix($0) }) }
+        lastFormatSamples = lastFormatSamples.filter { key, _ in !prefixes.contains(where: { key.hasPrefix($0) }) }
+    }
+
+    private func scheduleExportSizeEstimate() {
+        sizeSampleTask?.cancel()
+        guard exportFormat != .tiff16,
+              !holdingBeforePreview,
+              let item = selectedItem,
+              let cgImage = currentPreviewCGImage,
+              currentPreviewItemID == item.id else {
+            return
+        }
+        let itemID = item.id
+        let fmt = exportFormat
+        let q = Int(round(exportQualityPercent))
+        let activeCrop: CropRect? = isCropping ? draftCrop.normalized() : item.recipe.crop?.normalized()
+        let shouldSubCrop = currentPreviewWasUncropped && activeCrop != nil
+        let exactKey = "\(itemID.uuidString)|\(fmt.rawValue)|\(fmt == .jpeg ? q : 0)|\(cropCacheKey(activeCrop))"
+        if sizeSamples[exactKey] != nil { return }
+        let fallbackKey = "\(itemID.uuidString)|\(fmt.rawValue)"
+
+        sizeSampleTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            let measured = await Self.runBlocking(on: BackgroundQueues.thumbnail) { () -> SizeSample? in
+                autoreleasepool {
+                    var targetCG = cgImage
+                    if shouldSubCrop, let crop = activeCrop {
+                        let w = Double(cgImage.width)
+                        let h = Double(cgImage.height)
+                        let rect = CGRect(
+                            x: floor(crop.x * w),
+                            y: floor(crop.y * h),
+                            width: max(1.0, round(crop.w * w)),
+                            height: max(1.0, round(crop.h * h))
+                        ).intersection(CGRect(x: 0, y: 0, width: w, height: h))
+                        if !rect.isEmpty, let cropped = cgImage.cropping(to: rect) {
+                            targetCG = cropped
+                        }
+                    }
+                    guard let rgb8 = MetalFilmProcessor.shared.make8BitRGBImage(from: targetCG) else {
+                        return nil
+                    }
+                    let rep = NSBitmapImageRep(cgImage: rgb8)
+                    let data: Data?
+                    if fmt == .jpeg {
+                        data = rep.representation(
+                            using: .jpeg,
+                            properties: [.compressionFactor: NSNumber(value: Double(q) / 100.0)]
+                        )
+                    } else {
+                        data = rep.representation(using: .png, properties: [:])
+                    }
+                    guard let data else { return nil }
+                    let area = Double(max(1, rgb8.width * rgb8.height))
+                    return SizeSample(bytes: Double(data.count), prevArea: area, quality: q)
+                }
+            }
+            guard let self, !Task.isCancelled, let measured else { return }
+            self.sizeSamples[exactKey] = measured
+            self.lastFormatSamples[fallbackKey] = measured
+            self.exportSizeRevision &+= 1
+        }
     }
 
     public func activeStats(for item: FilmItem) -> ChannelDensityStats {
@@ -316,12 +576,12 @@ public final class FilmRollViewModel: ObservableObject {
         refreshAllThumbnails()
         if enabled {
             if rollAnalysis.frameCount >= 2 {
-                statusBannerMessage = "Roll Analysis ON — shared colour balance across \(rollAnalysis.frameCount) frames (per-frame exposure kept)"
+                statusBannerMessage = "Roll Analysis ON · shared colour balance across \(rollAnalysis.frameCount) frames (per-frame exposure kept)"
             } else {
-                statusBannerMessage = "Roll Analysis ON — import 2+ frames to share colour balance across the roll"
+                statusBannerMessage = "Roll Analysis ON · import 2+ frames to share colour balance across the roll"
             }
         } else {
-            statusBannerMessage = "Roll Analysis OFF — per-frame automatic colour balance"
+            statusBannerMessage = "Roll Analysis OFF · per-frame automatic colour balance"
         }
     }
 
@@ -329,14 +589,17 @@ public final class FilmRollViewModel: ObservableObject {
         setRollAnalysis(!useRollAnalysis)
     }
 
-    private func recomputeRollAnalysis(refreshUIOnChange: Bool = false) {
+    @discardableResult
+    private func recomputeRollAnalysis(refreshUIOnChange: Bool = false) -> Bool {
         let updated = RollAnalyzer.analyzeRoll(items)
         let changed = updated != rollAnalysis
         rollAnalysis = updated
         if refreshUIOnChange && changed && useRollAnalysis {
             triggerPreviewRender()
             refreshAllThumbnails()
+            return true
         }
+        return false
     }
 
     // MARK: - Import
@@ -563,7 +826,10 @@ public final class FilmRollViewModel: ObservableObject {
         let flag = CancellationFlag()
         return await withTaskCancellationHandler {
             await runBlocking(on: BackgroundQueues.decode) { () -> FilmItem? in
-                autoreleasepool {
+                guard !flag.isCancelled else { return nil }
+                BackgroundQueues.decodeLimit.wait()
+                defer { BackgroundQueues.decodeLimit.signal() }
+                return autoreleasepool {
                     guard !flag.isCancelled else { return nil }
                     guard let item = RAWDecoder.loadFilmItem(from: url) else { return nil }
                     guard !flag.isCancelled else { return nil }
@@ -751,7 +1017,7 @@ public final class FilmRollViewModel: ObservableObject {
         guard FileManager.default.fileExists(atPath: entry.url.path) else {
             recentRolls.removeAll { $0.id == entry.id }
             saveRecentsToDefaults()
-            statusBannerMessage = "\"\(entry.displayName)\" could not be found — removed from Recents"
+            statusBannerMessage = "\"\(entry.displayName)\" could not be found · removed from Recents"
             return
         }
         importURLs([entry.url])
@@ -776,13 +1042,28 @@ public final class FilmRollViewModel: ObservableObject {
         selectionAnchorID = nil
         rollAnalysis = RollAnalysis()
         currentPreviewImage = nil
+        currentPreviewCGImage = nil
         currentPreviewItemID = nil
+        currentPreviewWasUncropped = false
         currentHistogram = .empty
         isPreviewLoading = false
         isPickingFilmBase = false
+        holdingBeforePreview = false
+        isCropping = false
+        draftCrop = .full
+        cropAspect = .free
+        cropDragStartRect = nil
+        cropDragHandle = nil
+        sizeSampleTask?.cancel()
+        sizeSamples.removeAll()
+        lastFormatSamples.removeAll()
         residentOrder.removeAll()
-        reloadingIDs.removeAll()
+        for task in reloadTasks.values { task.cancel() }
+        reloadTasks.removeAll()
+        reloadTokens.removeAll()
         failedReloadIDs.removeAll()
+        thumbnailRefreshTask?.cancel()
+        thumbnailRefreshTask = nil
         thumbnailVersions.removeAll()
         undoStack.removeAll()
         redoStack.removeAll()
@@ -803,7 +1084,11 @@ public final class FilmRollViewModel: ObservableObject {
             selectionAnchorID = nil
         }
         residentOrder.removeAll { ids.contains($0) }
-        reloadingIDs.subtract(ids)
+        invalidateSizeSamples(for: Array(ids))
+        for id in ids {
+            reloadTasks.removeValue(forKey: id)?.cancel()
+            reloadTokens.removeValue(forKey: id)
+        }
         failedReloadIDs.subtract(ids)
         for id in ids { thumbnailVersions[id] = nil }
         undoStack = undoStack.compactMap { entry in
@@ -832,7 +1117,7 @@ public final class FilmRollViewModel: ObservableObject {
         statusBannerMessage = "Removed \(count) frame(s) from the roll (files on disk untouched)"
     }
 
-    /// Removes currently selected frames (always acts on frames — used by context menus/buttons).
+    /// Removes currently selected frames (always acts on frames, used by context menus/buttons).
     public func removeSelectedFrames() {
         removeItems(withIDs: Set(selectionTargets.map(\.id)))
     }
@@ -930,8 +1215,16 @@ public final class FilmRollViewModel: ObservableObject {
         guard target != current || selectedItemID == nil else { return }
         let item = items[target]
         if extend {
-            if selectionAnchorID == nil { selectionAnchorID = selectedItem?.id }
-            selectedIDs.insert(item.id)
+            let anchorIndex: Int
+            if let anchorID = selectionAnchorID,
+               let idx = items.firstIndex(where: { $0.id == anchorID }) {
+                anchorIndex = idx
+            } else {
+                selectionAnchorID = items[current].id
+                anchorIndex = current
+            }
+            let range = items[min(anchorIndex, target)...max(anchorIndex, target)].map(\.id)
+            selectedIDs = Set(range)
             setPrimarySelection(item, resetMultiSelection: false)
         } else {
             selectionAnchorID = item.id
@@ -961,6 +1254,12 @@ public final class FilmRollViewModel: ObservableObject {
         }
         guard changed || currentPreviewItemID != item.id else { return }
         isPickingFilmBase = false
+        holdingBeforePreview = false
+        if changed && isCropping {
+            isCropping = false
+            cropDragStartRect = nil
+            cropDragHandle = nil
+        }
         touchResident(item.id)
         if !item.hasFullPixels {
             // Show the thumbnail instantly while the full preview buffer is re-decoded
@@ -987,24 +1286,53 @@ public final class FilmRollViewModel: ObservableObject {
 
     private func handleKeyDown(_ event: NSEvent) -> Bool {
         // Never steal keys from text fields (metadata, filename template)
-        if let responder = NSApp?.keyWindow?.firstResponder, responder is NSText { return false }
+        let responder = NSApp?.keyWindow?.firstResponder
+        if responder is NSText { return false }
         guard NSApp?.keyWindow?.attachedSheet == nil else { return false }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let sliderFocused = (responder is NSSlider)
+        let controlFocused = (responder is NSText || responder is NSSlider || responder is NSButton)
+
+        // Layout-independent '\' (Before / After preview toggle; works on US, UK/ISO, and JIS keyboards)
+        if flags.isEmpty, event.charactersIgnoringModifiers == "\\" {
+            guard !items.isEmpty else { return false }
+            toggleBeforeAfter()
+            return true
+        }
+
+        // Single-key darkroom shortcuts strictly guarded against text fields & focused sliders
+        if flags.isEmpty, !sliderFocused, let ch = event.charactersIgnoringModifiers?.lowercased() {
+            if ch == "c" {
+                guard !items.isEmpty else { return false }
+                toggleCropMode()
+                return true
+            }
+            if ch == "h" {
+                guard !items.isEmpty else { return false }
+                flipSelectedHorizontal()
+                return true
+            }
+        }
+
         switch event.keyCode {
+        case 36, 76: // Return / Enter applies crop while cropping
+            guard isCropping, !sliderFocused, flags.isEmpty else { return false }
+            applyCrop()
+            return true
         case 123: // ←
-            guard flags.isEmpty || flags == .shift else { return false }
+            guard !controlFocused, !isCropping, flags.isEmpty || flags == .shift else { return false }
             selectAdjacent(offset: -1, extend: flags == .shift)
             return true
         case 124: // →
-            guard flags.isEmpty || flags == .shift else { return false }
+            guard !controlFocused, !isCropping, flags.isEmpty || flags == .shift else { return false }
             selectAdjacent(offset: 1, extend: flags == .shift)
-            return true
-        case 42: // \ (Before / After preview toggle; safely ignored when a text field has focus)
-            guard flags.isEmpty, !items.isEmpty else { return false }
-            toggleBeforeAfter()
             return true
         case 53: // Esc
             guard flags.isEmpty else { return false }
+            if isCropping {
+                cancelCrop()
+                return true
+            }
             if isPickingFilmBase {
                 isPickingFilmBase = false
                 statusBannerMessage = "Film base picking cancelled"
@@ -1043,9 +1371,16 @@ public final class FilmRollViewModel: ObservableObject {
 
     private func performEdit(on targets: [FilmItem], coalesceKey: String? = nil, _ body: () -> Void) {
         guard !targets.isEmpty else { return }
-        registerUndo(targets.map(snapshot(of:)), coalesceKey: coalesceKey)
+        let beforeSnapshots = targets.map(snapshot(of:))
+        registerUndo(beforeSnapshots, coalesceKey: coalesceKey)
+        if holdingBeforePreview {
+            holdingBeforePreview = false
+        }
         body()
-        afterEdit(targets)
+        let conversionModelChanged = zip(beforeSnapshots, targets).contains {
+            $0.0.recipe.conversionModel != $0.1.recipe.conversionModel
+        }
+        afterEdit(targets, conversionModelChanged: conversionModelChanged)
     }
 
     private func snapshot(of item: FilmItem) -> EditSnapshot {
@@ -1065,14 +1400,18 @@ public final class FilmRollViewModel: ObservableObject {
         if !redoStack.isEmpty { redoStack.removeAll() }
     }
 
-    private func afterEdit(_ targets: [FilmItem]) {
+    private func afterEdit(_ targets: [FilmItem], conversionModelChanged: Bool = false) {
         for item in targets { scheduleSidecarSave(item) }
+        invalidateSizeSamples(for: targets.map(\.id))
+        let refreshedAll = conversionModelChanged ? recomputeRollAnalysis(refreshUIOnChange: true) : false
         objectWillChange.send()
-        let primaryID = selectedItem?.id
-        let others = targets.filter { $0.id != primaryID }
-        if !others.isEmpty { refreshThumbnails(others) }
-        if targets.contains(where: { $0.id == primaryID }) {
-            triggerPreviewRender()
+        if !refreshedAll {
+            let primaryID = selectedItem?.id
+            let others = targets.filter { $0.id != primaryID }
+            if !others.isEmpty { refreshThumbnails(others) }
+            if targets.contains(where: { $0.id == primaryID }) {
+                triggerPreviewRender()
+            }
         }
     }
 
@@ -1089,6 +1428,15 @@ public final class FilmRollViewModel: ObservableObject {
             let targets = entry.compactMap { snap in items.first(where: { $0.id == snap.id }) }
             guard !targets.isEmpty else { continue }
             redoStack.append(targets.map(snapshot(of:)))
+            if isCropping {
+                isCropping = false
+                draftCrop = .full
+                cropDragStartRect = nil
+                cropDragHandle = nil
+            }
+            if holdingBeforePreview && targets.contains(where: { $0.id == selectedItem?.id }) {
+                holdingBeforePreview = false
+            }
             apply(entry)
             lastCoalesceKey = nil
             afterEdit(targets)
@@ -1113,6 +1461,15 @@ public final class FilmRollViewModel: ObservableObject {
             let targets = entry.compactMap { snap in items.first(where: { $0.id == snap.id }) }
             guard !targets.isEmpty else { continue }
             undoStack.append(targets.map(snapshot(of:)))
+            if isCropping {
+                isCropping = false
+                draftCrop = .full
+                cropDragStartRect = nil
+                cropDragHandle = nil
+            }
+            if holdingBeforePreview && targets.contains(where: { $0.id == selectedItem?.id }) {
+                holdingBeforePreview = false
+            }
             apply(entry)
             lastCoalesceKey = nil
             afterEdit(targets)
@@ -1133,10 +1490,323 @@ public final class FilmRollViewModel: ObservableObject {
         recomputeRollAnalysis(refreshUIOnChange: true)
     }
 
+    /// Computes updated `rotationQuarterTurns` when visually rotating by `+delta` quarter-turns CW.
+    /// Because the display shader applies flip AFTER rotation (`F o R^t`), `R^delta o F = F o R^-delta`.
+    nonisolated public static func rotatedQuarterTurns(currentTurns: Int, flipHorizontal: Bool, deltaClockwise delta: Int) -> Int {
+        let normalizedCurrent = ((currentTurns % 4) + 4) % 4
+        let normalizedDelta = ((delta % 4) + 4) % 4
+        let turnDelta = flipHorizontal ? ((4 - normalizedDelta) % 4) : normalizedDelta
+        return (normalizedCurrent + turnDelta) % 4
+    }
+
     public func rotateSelected(clockwise: Bool) {
-        updateSelectedRecipe { r in
-            r.rotationQuarterTurns = (r.rotationQuarterTurns + (clockwise ? 1 : 3)) % 4
+        let delta = clockwise ? 1 : 3
+        if isCropping {
+            draftCrop = draftCrop.rotated(byQuarterTurns: delta) ?? .full
         }
+        updateSelectedRecipe { r in
+            r.rotationQuarterTurns = Self.rotatedQuarterTurns(
+                currentTurns: r.rotationQuarterTurns,
+                flipHorizontal: r.flipHorizontal,
+                deltaClockwise: delta
+            )
+            if let existing = r.crop {
+                r.crop = existing.rotated(byQuarterTurns: delta)
+            }
+        }
+    }
+
+    public func flipSelectedHorizontal() {
+        if isCropping {
+            draftCrop = draftCrop.flippedHorizontally() ?? .full
+        }
+        updateSelectedRecipe { r in
+            r.flipHorizontal.toggle()
+            if let existing = r.crop {
+                r.crop = existing.flippedHorizontally()
+            }
+        }
+    }
+
+    // MARK: - Interactive Non-Destructive Crop
+
+    public func toggleCropMode() {
+        if isCropping {
+            cancelCrop()
+        } else {
+            enterCropMode()
+        }
+    }
+
+    public func enterCropMode() {
+        guard let item = selectedItem else { return }
+        isPickingFilmBase = false
+        holdingBeforePreview = false
+        zoomScale = 1.0
+        isCropping = true
+        cropAspect = .free
+        draftCrop = item.recipe.crop?.normalized() ?? .full
+        cropDragStartRect = nil
+        cropDragHandle = nil
+        triggerPreviewRender()
+        statusBannerMessage = "Drag handles to crop · Enter to apply · Esc to cancel"
+    }
+
+    public func cancelCrop() {
+        guard isCropping else { return }
+        isCropping = false
+        cropDragStartRect = nil
+        cropDragHandle = nil
+        triggerPreviewRender()
+        statusBannerMessage = "Crop cancelled"
+    }
+
+    public func resetDraftCrop() {
+        guard isCropping else { return }
+        cropAspect = .free
+        draftCrop = .full
+        scheduleExportSizeEstimate()
+    }
+
+    public func setCropAspect(_ aspect: CropAspect) {
+        cropAspect = aspect
+        guard isCropping,
+              let item = selectedItem,
+              let targetRatio = targetAspectRatio(for: item, aspect: aspect) else {
+            return
+        }
+        let imgAspect = postRotationAspect(for: item)
+        draftCrop = Self.fitAspectCrop(base: draftCrop, targetRatio: targetRatio, imageAspect: imgAspect)
+        scheduleExportSizeEstimate()
+    }
+
+    public func applyCrop() {
+        guard isCropping, let item = selectedItem else { return }
+        let normalized = draftCrop.normalized()
+        isCropping = false
+        cropDragStartRect = nil
+        cropDragHandle = nil
+        let alreadyEqual = (item.recipe.crop?.isEffectivelyEqual(to: normalized)) ?? (normalized == nil)
+        if !alreadyEqual {
+            performEdit(on: [item]) {
+                item.recipe.crop = normalized
+            }
+        } else {
+            triggerPreviewRender()
+        }
+        statusBannerMessage = normalized == nil ? "Crop reset to full frame" : "Applied crop to \(item.title)"
+    }
+
+    public func applyCropToRoll() {
+        guard isCropping, let source = selectedItem, !items.isEmpty else { return }
+        let normalized = draftCrop.normalized()
+        let srcTurns = source.recipe.rotationQuarterTurns
+        let srcFlip = source.recipe.flipHorizontal
+        isCropping = false
+        cropDragStartRect = nil
+        cropDragHandle = nil
+
+        let targets = batchTargets
+        var changedPairs: [(FilmItem, CropRect?)] = []
+        for frame in targets {
+            let mappedCrop: CropRect?
+            if let norm = normalized {
+                mappedCrop = norm.transformed(
+                    fromTurns: srcTurns,
+                    fromFlip: srcFlip,
+                    toTurns: frame.recipe.rotationQuarterTurns,
+                    toFlip: frame.recipe.flipHorizontal
+                )
+            } else {
+                mappedCrop = nil
+            }
+            let alreadyEqual = (frame.recipe.crop?.isEffectivelyEqual(to: mappedCrop)) ?? (mappedCrop == nil)
+            if !alreadyEqual {
+                changedPairs.append((frame, mappedCrop))
+            }
+        }
+
+        if !changedPairs.isEmpty {
+            performEdit(on: changedPairs.map(\.0)) {
+                for (frame, crop) in changedPairs {
+                    frame.recipe.crop = crop
+                }
+            }
+        } else {
+            triggerPreviewRender()
+        }
+
+        let scope = selectionTargets.count > 1 ? "\(targets.count) selected frames" : "all \(targets.count) frames"
+        statusBannerMessage = normalized == nil
+            ? "Reset crop on \(scope)"
+            : "Applied crop to \(scope)"
+    }
+
+    public func updateCropDrag(handle: CropDragHandle, translation: CGSize, imageSize: CGSize) {
+        guard isCropping,
+              let item = selectedItem,
+              imageSize.width > 1,
+              imageSize.height > 1 else {
+            return
+        }
+        if cropDragStartRect == nil || cropDragHandle != handle {
+            cropDragStartRect = draftCrop
+            cropDragHandle = handle
+        }
+        let start = cropDragStartRect ?? draftCrop
+        let dx = Double(translation.width / imageSize.width)
+        let dy = Double(translation.height / imageSize.height)
+        let targetRatio = targetAspectRatio(for: item, aspect: cropAspect)
+        let imgAspect = postRotationAspect(for: item)
+        draftCrop = Self.computeCropDrag(
+            handle: handle,
+            start: start,
+            dx: dx,
+            dy: dy,
+            targetRatio: targetRatio,
+            imageAspect: imgAspect
+        )
+    }
+
+    public func endCropDrag() {
+        cropDragStartRect = nil
+        cropDragHandle = nil
+        scheduleExportSizeEstimate()
+    }
+
+    private func postRotationAspect(for item: FilmItem) -> Double {
+        let dims = outputDimensions(for: item, scale: 1.0, ignoreCrop: true)
+        return Double(dims.width) / Double(max(dims.height, 1))
+    }
+
+    private func targetAspectRatio(for item: FilmItem, aspect: CropAspect) -> Double? {
+        switch aspect {
+        case .free: return nil
+        case .r3_2: return 3.0 / 2.0
+        case .r4_5: return 4.0 / 5.0
+        case .r1_1: return 1.0
+        case .original: return postRotationAspect(for: item)
+        }
+    }
+
+    nonisolated static func fitAspectCrop(base: CropRect, targetRatio: Double, imageAspect: Double) -> CropRect {
+        let cx = base.x + base.w * 0.5
+        let cy = base.y + base.h * 0.5
+        let normRatio = targetRatio / max(imageAspect, 1e-4)
+        var w = base.w
+        var h = w / normRatio
+        if h > base.h {
+            h = base.h
+            w = h * normRatio
+        }
+        if w > 1.0 { w = 1.0; h = w / normRatio }
+        if h > 1.0 { h = 1.0; w = h * normRatio }
+        w = min(max(w, 0.05), 1.0)
+        h = min(max(h, 0.05), 1.0)
+        let x = min(max(cx - w * 0.5, 0.0), 1.0 - w)
+        let y = min(max(cy - h * 0.5, 0.0), 1.0 - h)
+        return CropRect(x: x, y: y, w: w, h: h)
+    }
+
+    nonisolated static func computeCropDrag(
+        handle: CropDragHandle,
+        start: CropRect,
+        dx: Double,
+        dy: Double,
+        targetRatio: Double?,
+        imageAspect: Double
+    ) -> CropRect {
+        let minEdge = 0.05
+        if handle == .move {
+            return CropRect(
+                x: min(max(start.x + dx, 0.0), 1.0 - start.w),
+                y: min(max(start.y + dy, 0.0), 1.0 - start.h),
+                w: start.w,
+                h: start.h
+            )
+        }
+
+        let hasW = (handle == .w || handle == .nw || handle == .sw)
+        let hasE = (handle == .e || handle == .ne || handle == .se)
+        let hasN = (handle == .n || handle == .nw || handle == .ne)
+        let hasS = (handle == .s || handle == .sw || handle == .se)
+
+        guard let targetRatio else {
+            var left = start.x
+            var top = start.y
+            var right = start.x + start.w
+            var bottom = start.y + start.h
+            if hasW { left = max(0.0, min(right - minEdge, start.x + dx)) }
+            if hasE { right = min(1.0, max(left + minEdge, start.x + start.w + dx)) }
+            if hasN { top = max(0.0, min(bottom - minEdge, start.y + dy)) }
+            if hasS { bottom = min(1.0, max(top + minEdge, start.y + start.h + dy)) }
+            return CropRect(x: left, y: top, w: right - left, h: bottom - top)
+        }
+
+        let normRatio = targetRatio / max(imageAspect, 1e-4)
+        let minW = max(minEdge, minEdge * normRatio)
+        let minH = minW / normRatio
+
+        // Corner handles: anchor opposite corner
+        if (hasW || hasE) && (hasN || hasS) {
+            let anchorX = hasW ? (start.x + start.w) : start.x
+            let anchorY = hasN ? (start.y + start.h) : start.y
+            let signX = hasW ? -1.0 : 1.0
+            let signY = hasN ? -1.0 : 1.0
+            let maxW = signX < 0 ? anchorX : (1.0 - anchorX)
+            let maxH = signY < 0 ? anchorY : (1.0 - anchorY)
+            let propW = start.w + signX * dx
+            let propH = start.h + signY * dy
+            var w = abs(dx) >= abs(dy) ? propW : (propH * normRatio)
+            let capW = min(maxW, maxH * normRatio)
+            w = max(minW, min(capW, w))
+            var h = w / normRatio
+            if h < minH {
+                h = minH
+                w = h * normRatio
+            }
+            let x = signX < 0 ? (anchorX - w) : anchorX
+            let y = signY < 0 ? (anchorY - h) : anchorY
+            return CropRect(
+                x: min(max(x, 0.0), 1.0 - w),
+                y: min(max(y, 0.0), 1.0 - h),
+                w: w,
+                h: h
+            )
+        }
+
+        // Left / right edge handles with locked aspect ratio
+        if hasW || hasE {
+            let anchorX = hasW ? (start.x + start.w) : start.x
+            let signX = hasW ? -1.0 : 1.0
+            let cy = start.y + start.h * 0.5
+            let maxW = signX < 0 ? anchorX : (1.0 - anchorX)
+            let capW = min(maxW, normRatio)
+            let w = max(minW, min(capW, start.w + signX * dx))
+            let h = w / normRatio
+            let x = signX < 0 ? (anchorX - w) : anchorX
+            let y = min(max(cy - h * 0.5, 0.0), 1.0 - h)
+            return CropRect(x: min(max(x, 0.0), 1.0 - w), y: y, w: w, h: h)
+        }
+
+        // Top / bottom edge handles with locked aspect ratio
+        let anchorY = hasN ? (start.y + start.h) : start.y
+        let signY = hasN ? -1.0 : 1.0
+        let cx = start.x + start.w * 0.5
+        let maxH = signY < 0 ? anchorY : (1.0 - anchorY)
+        let capH = min(maxH, 1.0 / normRatio)
+        let h = max(minH, min(capH, start.h + signY * dy))
+        let w = h * normRatio
+        let y = signY < 0 ? (anchorY - h) : anchorY
+        let x = min(max(cx - w * 0.5, 0.0), 1.0 - w)
+        return CropRect(x: x, y: min(max(y, 0.0), 1.0 - h), w: w, h: h)
+    }
+
+    public func togglePickFilmBase() {
+        if !isPickingFilmBase && isCropping {
+            cancelCrop()
+        }
+        isPickingFilmBase.toggle()
     }
 
     public func toggleBeforeAfter() {
@@ -1167,17 +1837,40 @@ public final class FilmRollViewModel: ObservableObject {
         recomputeRollAnalysis(refreshUIOnChange: true)
     }
 
-    /// (u, v) are normalized coordinates in the *displayed* (rotated/flipped) preview.
+    /// Validates a sampled linear RGB value from `Pick Base`.
+    /// Returns `nil` when valid, or an explanatory rejection message for dead-black film holders / white sprocket backlights.
+    nonisolated public static func validateFilmBaseSample(_ sampled: SIMD3<Float>) -> String? {
+        guard sampled.x.isFinite, sampled.y.isFinite, sampled.z.isFinite else {
+            return "Could not sample film base. Click the unexposed film edge (rebate) or use Auto Base."
+        }
+        let maxCh = max(sampled.x, max(sampled.y, sampled.z))
+        let minCh = min(sampled.x, min(sampled.y, sampled.z))
+        if maxCh < 0.02 {
+            return "That looks like the dark film holder rather than the unexposed film edge (rebate). Click the border strip just outside the image frame, or use Auto Base."
+        }
+        if minCh > 0.85 && maxCh > 0.95 {
+            return "That looks like a bright sprocket backlight rather than the unexposed film edge (rebate). Click the border strip just outside the image frame, or use Auto Base."
+        }
+        return nil
+    }
+
+    /// (u, v) are normalized coordinates in the *displayed* (rotated/flipped/cropped) preview.
     public func sampleFilmBaseAtNormalizedPoint(u: Double, v: Double) {
         guard let item = selectedItem else { return }
-        let src = Self.sourceCoordinates(u: u, v: v, recipe: item.recipe)
+        let src = Self.sourceCoordinates(u: u, v: v, recipe: item.recipe, ignoreCrop: isCropping)
+        let useFull = item.hasFullPixels
         let sampled = RollAnalyzer.sampleFilmBase(
-            width: item.analysisWidth,
-            height: item.analysisHeight,
-            pixelsSRGBA: item.analysisPixelsRGBA,
+            width: useFull ? item.fullWidth : item.analysisWidth,
+            height: useFull ? item.fullHeight : item.analysisHeight,
+            pixelsSRGBA: useFull ? item.fullPixelsRGBA : item.analysisPixelsRGBA,
             normalizedU: src.u,
             normalizedV: src.v
         )
+        if let rejection = Self.validateFilmBaseSample(sampled) {
+            isPickingFilmBase = false
+            statusBannerMessage = rejection
+            return
+        }
         performEdit(on: [item]) {
             item.recipe.hasCustomFilmBase = true
             item.recipe.customFilmBaseR = sampled.x
@@ -1186,13 +1879,29 @@ public final class FilmRollViewModel: ObservableObject {
             recomputeStats(for: item)
         }
         isPickingFilmBase = false
-        statusBannerMessage = String(format: "Sampled Film Base RGB: (%.3f, %.3f, %.3f) • Sync Roll to apply it to every frame", sampled.x, sampled.y, sampled.z)
+        statusBannerMessage = String(format: "Sampled Film Base RGB: (%.3f, %.3f, %.3f) · Sync Roll to apply it to every frame", sampled.x, sampled.y, sampled.z)
     }
 
-    /// Inverse of the shader's display-horizontal-flip-then-rotate mapping.
-    nonisolated static func sourceCoordinates(u: Double, v: Double, recipe: FilmEditRecipe) -> (u: Double, v: Double) {
-        let fu = recipe.flipHorizontal ? (1.0 - u) : u
-        let fv = v
+    /// Inverse of the shader's crop + display-horizontal-flip-then-rotate mapping.
+    nonisolated static func sourceCoordinates(
+        u: Double,
+        v: Double,
+        recipe: FilmEditRecipe,
+        ignoreCrop: Bool = false
+    ) -> (u: Double, v: Double) {
+        let clampedU = min(max(u, 0), 1)
+        let clampedV = min(max(v, 0), 1)
+        let cu: Double
+        let cv: Double
+        if !ignoreCrop, let crop = recipe.crop?.normalized() {
+            cu = crop.x + clampedU * crop.w
+            cv = crop.y + clampedV * crop.h
+        } else {
+            cu = clampedU
+            cv = clampedV
+        }
+        let fu = recipe.flipHorizontal ? (1.0 - cu) : cu
+        let fv = cv
         let su: Double
         let sv: Double
         switch ((recipe.rotationQuarterTurns % 4) + 4) % 4 {
@@ -1213,11 +1922,31 @@ public final class FilmRollViewModel: ObservableObject {
         statusBannerMessage = "Reset Film Base to automatic estimate"
     }
 
+    /// Applies fitted reference exponents & levels onto a frame's persisted recipe (undoable, synced, and saved to disk).
+    public func applyReferenceFit(exponents: SIMD3<Float>, levels: SIMD3<Float>, to target: FilmItem, sourceName: String? = nil) {
+        performEdit(on: [target]) {
+            target.recipe.hasFittedReference = true
+            target.recipe.fittedExpR = exponents.x
+            target.recipe.fittedExpG = exponents.y
+            target.recipe.fittedExpB = exponents.z
+            target.recipe.fittedLevelR = levels.x
+            target.recipe.fittedLevelG = levels.y
+            target.recipe.fittedLevelB = levels.z
+            target.frameStats.hasFittedReference = false
+        }
+        let expStr = String(format: "(%.2f, %.2f, %.2f)", exponents.x, exponents.y, exponents.z)
+        if let sourceName {
+            statusBannerMessage = "Fitted exponents \(expStr) from \(sourceName)"
+        } else {
+            statusBannerMessage = "Applied reference fit \(expStr)"
+        }
+    }
+
     /// Fits per-channel power-law exponents & base levels from a known-good positive image (`fit_exponents`)
     public func matchReferencePositive() {
         guard let item = selectedItem else { return }
         let panel = NSOpenPanel()
-        panel.title = "Select a Converted Reference Positive Image to Fit Exponents"
+        panel.title = "Select a Converted Reference Positive Image to Match"
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
@@ -1229,8 +1958,10 @@ public final class FilmRollViewModel: ObservableObject {
         let negW = item.analysisWidth
         let negH = item.analysisHeight
         let negPixels = item.analysisPixelsRGBA
-        let base = SIMD3<Float>(item.frameStats.baseR, item.frameStats.baseG, item.frameStats.baseB)
-        statusBannerMessage = "Fitting exponents from \(refURL.lastPathComponent)…"
+        let base = item.recipe.hasCustomFilmBase
+            ? SIMD3<Float>(item.recipe.customFilmBaseR, item.recipe.customFilmBaseG, item.recipe.customFilmBaseB)
+            : SIMD3<Float>(item.frameStats.baseR, item.frameStats.baseG, item.frameStats.baseB)
+        statusBannerMessage = "Matching tones from \(refURL.lastPathComponent)…"
 
         Task { [weak self] in
             let fitted = await Self.runBlocking(on: BackgroundQueues.decode) { () -> (exponents: SIMD3<Float>, levels: SIMD3<Float>)? in
@@ -1254,23 +1985,14 @@ public final class FilmRollViewModel: ObservableObject {
                 self.statusBannerMessage = "Could not read reference image \(refURL.lastPathComponent)"
                 return
             }
-            self.performEdit(on: [target]) {
-                target.frameStats.hasFittedReference = true
-                target.frameStats.fittedExpR = fitted.exponents.x
-                target.frameStats.fittedExpG = fitted.exponents.y
-                target.frameStats.fittedExpB = fitted.exponents.z
-                target.frameStats.fittedLevelR = fitted.levels.x
-                target.frameStats.fittedLevelG = fitted.levels.y
-                target.frameStats.fittedLevelB = fitted.levels.z
-            }
-            let expStr = String(format: "(%.2f, %.2f, %.2f)", fitted.exponents.x, fitted.exponents.y, fitted.exponents.z)
-            self.statusBannerMessage = "Fitted exponents \(expStr) from \(refURL.lastPathComponent)"
+            self.applyReferenceFit(exponents: fitted.exponents, levels: fitted.levels, to: target, sourceName: refURL.lastPathComponent)
         }
     }
 
     public func clearFittedReference() {
         guard let item = selectedItem else { return }
         performEdit(on: [item]) {
+            item.recipe.hasFittedReference = false
             item.frameStats.hasFittedReference = false
         }
         statusBannerMessage = "Reverted to automatic conversion model"
@@ -1294,6 +2016,17 @@ public final class FilmRollViewModel: ObservableObject {
         r.temperature = src.temperature
         r.tint = src.tint
         r.saturation = src.saturation
+        r.hasFittedReference = src.hasFittedReference
+        if src.hasFittedReference {
+            r.fittedExpR = src.fittedExpR
+            r.fittedExpG = src.fittedExpG
+            r.fittedExpB = src.fittedExpB
+            r.fittedLevelR = src.fittedLevelR
+            r.fittedLevelG = src.fittedLevelG
+            r.fittedLevelB = src.fittedLevelB
+        } else {
+            item.frameStats.hasFittedReference = false
+        }
         let baseChanged = src.hasCustomFilmBase && (
             !r.hasCustomFilmBase || r.customFilmBaseR != src.customFilmBaseR ||
             r.customFilmBaseG != src.customFilmBaseG || r.customFilmBaseB != src.customFilmBaseB
@@ -1316,7 +2049,7 @@ public final class FilmRollViewModel: ObservableObject {
 
     public func pasteSettings() {
         guard let src = copiedRecipe else {
-            statusBannerMessage = "Nothing to paste — copy settings from a frame first (⇧⌘C)"
+            statusBannerMessage = "Nothing to paste · copy settings from a frame first (⇧⌘C)"
             return
         }
         let targets = selectionTargets
@@ -1332,7 +2065,7 @@ public final class FilmRollViewModel: ObservableObject {
         let src = source.recipe
         let targets = batchTargets.filter { $0.id != source.id }
         guard !targets.isEmpty else {
-            statusBannerMessage = "Nothing to sync — import more frames or select several"
+            statusBannerMessage = "Nothing to sync · import more frames or select several"
             return
         }
         performEdit(on: targets) {
@@ -1358,7 +2091,9 @@ public final class FilmRollViewModel: ObservableObject {
 
         guard let item = selectedItem else {
             currentPreviewImage = nil
+            currentPreviewCGImage = nil
             currentPreviewItemID = nil
+            currentPreviewWasUncropped = false
             currentHistogram = .empty
             isPreviewLoading = false
             return
@@ -1367,11 +2102,12 @@ public final class FilmRollViewModel: ObservableObject {
         guard item.hasFullPixels else {
             if currentPreviewItemID != item.id {
                 currentPreviewImage = item.thumbnail
+                currentPreviewCGImage = nil
             }
             if failedReloadIDs.contains(item.id) || item.sourceURL == nil {
                 isPreviewLoading = false
                 if let name = item.sourceURL?.lastPathComponent {
-                    statusBannerMessage = "Could not re-read \(name) — showing thumbnail preview"
+                    statusBannerMessage = "Could not re-read \(name) · showing thumbnail preview"
                 }
             } else {
                 isPreviewLoading = true
@@ -1385,30 +2121,38 @@ public final class FilmRollViewModel: ObservableObject {
 
         var previewRecipe = item.recipe
         let showingBefore = holdingBeforePreview
+        let uncroppedForCropUI = isCropping
         if showingBefore { previewRecipe.isConverted = false }
         let previewSnap = item.renderSnapshot(recipe: previewRecipe)
-        let thumbSnap: FilmItem? = showingBefore ? nil : item.renderSnapshot()
+        let thumbSnap: FilmItem? = (showingBefore || uncroppedForCropUI) ? nil : item.thumbnailSnapshot()
         let stats = activeStats(for: item)
         let itemID = item.id
         let thumbVersion = bumpThumbnailVersion(itemID)
 
         Task { [weak self] in
-            let result = await Self.runBlocking(on: BackgroundQueues.preview) { () -> (NSImage?, HistogramData, NSImage?) in
-                let rendered = MetalFilmProcessor.shared.renderPreviewAndHistogram(for: previewSnap, activeStats: stats)
+            let result = await Self.runBlocking(on: BackgroundQueues.preview) { () -> (NSImage?, CGImage?, HistogramData, NSImage?) in
+                let rendered = MetalFilmProcessor.shared.renderPreviewAndHistogram(
+                    for: previewSnap,
+                    activeStats: stats,
+                    ignoreCrop: uncroppedForCropUI
+                )
                 let thumb = thumbSnap.flatMap { MetalFilmProcessor.shared.renderThumbnail(for: $0, activeStats: stats) }
-                return (rendered.image, rendered.histogram, thumb)
+                return (rendered.image, rendered.cgImage, rendered.histogram, thumb)
             }
             guard let self else { return }
             self.renderInFlight = false
             if let live = self.items.first(where: { $0.id == itemID }) {
-                if let thumb = result.2, self.thumbnailVersions[itemID] == thumbVersion {
+                if let thumb = result.3, self.thumbnailVersions[itemID] == thumbVersion {
                     live.thumbnail = thumb
                 }
                 if self.selectedItem?.id == itemID {
                     if let image = result.0 {
                         self.currentPreviewImage = image
-                        self.currentHistogram = result.1
+                        self.currentPreviewCGImage = result.1
+                        self.currentPreviewWasUncropped = uncroppedForCropUI
+                        self.currentHistogram = result.2
                         self.currentPreviewItemID = itemID
+                        self.scheduleExportSizeEstimate()
                     }
                     self.isPreviewLoading = false
                 }
@@ -1424,22 +2168,32 @@ public final class FilmRollViewModel: ObservableObject {
     }
 
     /// Re-renders filmstrip thumbnails in the background (all frames when `targets` is nil).
+    /// Uses lightweight `thumbnailSnapshot()` (omitting ~70 MB `fullPixelsRGBA`) and cancels stale full-roll refreshes.
     public func refreshThumbnails(_ targets: [FilmItem]? = nil) {
+        let isFullRefresh = (targets == nil)
         let jobs = (targets ?? items).map { item in
-            (id: item.id, snap: item.renderSnapshot(), stats: activeStats(for: item), version: bumpThumbnailVersion(item.id))
+            (id: item.id, snap: item.thumbnailSnapshot(), stats: activeStats(for: item), version: bumpThumbnailVersion(item.id))
+        }
+        if isFullRefresh {
+            thumbnailRefreshTask?.cancel()
+            thumbnailRefreshTask = nil
         }
         guard !jobs.isEmpty else { return }
-        Task { [weak self] in
+        let task = Task { [weak self] in
             for job in jobs {
+                guard !Task.isCancelled else { return }
                 let image = await Self.runBlocking(on: BackgroundQueues.thumbnail) {
                     MetalFilmProcessor.shared.renderThumbnail(for: job.snap, activeStats: job.stats)
                 }
-                guard let self else { return }
+                guard let self, !Task.isCancelled else { return }
                 if self.thumbnailVersions[job.id] == job.version,
                    let live = self.items.first(where: { $0.id == job.id }) {
                     live.thumbnail = image
                 }
             }
+        }
+        if isFullRefresh {
+            thumbnailRefreshTask = task
         }
     }
 
@@ -1467,6 +2221,18 @@ public final class FilmRollViewModel: ObservableObject {
 
     private func prefetchNeighbors(of item: FilmItem) {
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        let neighborIDs: [UUID] = [1, -1].compactMap { offset in
+            let i = index + offset
+            return items.indices.contains(i) ? items[i].id : nil
+        }
+        let keepIDs = Set(neighborIDs).union([item.id])
+        // Cancel stale primary AND neighbor decodes on rapid selection scrubbing
+        for (id, task) in reloadTasks where !keepIDs.contains(id) {
+            task.cancel()
+            reloadTasks.removeValue(forKey: id)
+            reloadTokens.removeValue(forKey: id)
+        }
+
         for offset in [1, -1] {
             let i = index + offset
             guard items.indices.contains(i) else { continue }
@@ -1480,20 +2246,35 @@ public final class FilmRollViewModel: ObservableObject {
 
     private func ensureFullPixels(_ item: FilmItem) {
         guard !item.hasFullPixels, let url = item.sourceURL,
-              !reloadingIDs.contains(item.id), !failedReloadIDs.contains(item.id) else { return }
-        reloadingIDs.insert(item.id)
+              reloadTokens[item.id] == nil, !failedReloadIDs.contains(item.id) else { return }
+        nextReloadToken += 1
+        let token = nextReloadToken
         let id = item.id
+        reloadTokens[id] = token
         let w = item.fullWidth
         let h = item.fullHeight
+        let flag = CancellationFlag()
 
-        Task { [weak self] in
-            let pixels = await Self.runBlocking(on: BackgroundQueues.decode) { () -> [Float]? in
-                autoreleasepool {
-                    RAWDecoder.loadFilmItem(from: url)?.fullPixelsRGBA
+        let task = Task { [weak self] in
+            let pixels = await withTaskCancellationHandler {
+                await Self.runBlocking(on: BackgroundQueues.decode) { () -> [Float]? in
+                    guard !flag.isCancelled else { return nil }
+                    BackgroundQueues.decodeLimit.wait()
+                    defer { BackgroundQueues.decodeLimit.signal() }
+                    return autoreleasepool {
+                        guard !flag.isCancelled else { return nil }
+                        let decoded = RAWDecoder.loadFilmItem(from: url)?.fullPixelsRGBA
+                        return flag.isCancelled ? nil : decoded
+                    }
                 }
+            } onCancel: {
+                flag.cancel()
             }
             guard let self else { return }
-            self.reloadingIDs.remove(id)
+            guard self.reloadTokens[id] == token else { return }
+            self.reloadTokens.removeValue(forKey: id)
+            self.reloadTasks.removeValue(forKey: id)
+            guard !Task.isCancelled, !flag.isCancelled else { return }
             guard let live = self.items.first(where: { $0.id == id }) else { return }
             if let pixels, live.restoreFullPixels(pixels, width: w, height: h) {
                 if !self.residentOrder.contains(id) { self.touchResident(id) }
@@ -1503,10 +2284,11 @@ public final class FilmRollViewModel: ObservableObject {
                 self.failedReloadIDs.insert(id)
                 if self.selectedItem?.id == id {
                     self.isPreviewLoading = false
-                    self.statusBannerMessage = "Could not re-read \(url.lastPathComponent) — was it moved or deleted?"
+                    self.statusBannerMessage = "Could not re-read \(url.lastPathComponent) · was it moved or deleted?"
                 }
             }
         }
+        reloadTasks[id] = task
     }
 
     // MARK: - Internal recipe persistence (debounced, stored in Application Support)
@@ -1559,7 +2341,7 @@ public final class FilmRollViewModel: ObservableObject {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
-    public var exportFileExtension: String { exportAs16BitTIFF ? "tif" : "jpg" }
+    public var exportFileExtension: String { exportFormat.fileExtension }
 
     /// Sanitizes an individual filename (no path separators, control chars, leading dots, or excessive length).
     nonisolated static func sanitizeFilenameComponent(_ raw: String, fallback: String) -> String {
@@ -1604,19 +2386,54 @@ public final class FilmRollViewModel: ObservableObject {
         return Self.sanitizeFilenameComponent(expanded, fallback: item.title.isEmpty ? "Frame_\(frameNumber(of: item))" : item.title)
     }
 
-    /// Builds unique, collision-free destination URLs for a batch export (case-insensitive for APFS/HFS+).
+    /// Protects original loaded scan paths against accidental overwrite.
+    private var protectedSourcePathsLowercased: Set<String> {
+        Set(items.compactMap { $0.sourceURL.map { Self.canonicalPath(for: $0).lowercased() } })
+    }
+
+    /// Ensures a single-frame export never silently clobbers an original negative scan on disk.
+    nonisolated public static func safeSingleExportURL(
+        requested: URL,
+        protectedSourcePathsLowercased: Set<String>
+    ) -> (url: URL, avoidedOverwrite: Bool) {
+        let canonical = canonicalPath(for: requested).lowercased()
+        guard protectedSourcePathsLowercased.contains(canonical) else {
+            return (requested, false)
+        }
+        let fm = FileManager.default
+        let dir = requested.deletingLastPathComponent()
+        let stem = requested.deletingPathExtension().lastPathComponent
+        let ext = requested.pathExtension
+        var candidate = dir.appendingPathComponent(ext.isEmpty ? "\(stem)_Unmask" : "\(stem)_Unmask.\(ext)")
+        var counter = 2
+        while fm.fileExists(atPath: candidate.path)
+                || protectedSourcePathsLowercased.contains(canonicalPath(for: candidate).lowercased()) {
+            let suffix = "\(stem)_Unmask_\(counter)"
+            candidate = dir.appendingPathComponent(ext.isEmpty ? suffix : "\(suffix).\(ext)")
+            counter += 1
+        }
+        return (candidate, true)
+    }
+
+    /// Builds unique, collision-free destination URLs for a batch export (never overwriting existing files or original scans).
     func resolveBatchURLs(for targets: [FilmItem], in folderURL: URL) -> [(FilmItem, URL)] {
+        let fm = FileManager.default
+        let protected = protectedSourcePathsLowercased
         var usedNames = Set<String>()
         return targets.map { item in
             let base = exportBaseName(for: item)
             var name = "\(base).\(exportFileExtension)"
+            var candidate = folderURL.appendingPathComponent(name)
             var counter = 2
-            while usedNames.contains(name.lowercased()) {
-                name = "\(base)-\(counter).\(exportFileExtension)"
+            while usedNames.contains(name.lowercased())
+                    || fm.fileExists(atPath: candidate.path)
+                    || protected.contains(Self.canonicalPath(for: candidate).lowercased()) {
+                name = "\(base)_\(counter).\(exportFileExtension)"
+                candidate = folderURL.appendingPathComponent(name)
                 counter += 1
             }
             usedNames.insert(name.lowercased())
-            return (item, folderURL.appendingPathComponent(name))
+            return (item, candidate)
         }
     }
 
@@ -1626,16 +2443,26 @@ public final class FilmRollViewModel: ObservableObject {
             statusBannerMessage = "An export is already running"
             return
         }
+        if isCropping {
+            applyCrop()
+        }
         let savePanel = NSSavePanel()
         savePanel.title = "Export Converted Positive Image"
         savePanel.nameFieldStringValue = "\(exportBaseName(for: item)).\(exportFileExtension)"
-        savePanel.allowedContentTypes = [exportAs16BitTIFF ? .tiff : .jpeg]
+        savePanel.allowedContentTypes = [exportFormat.utType]
         savePanel.canCreateDirectories = true
         if let folder = lastExportFolderURL { savePanel.directoryURL = folder }
 
-        guard savePanel.runModal() == .OK, let destURL = savePanel.url else { return }
-        lastExportFolderPath = destURL.deletingLastPathComponent().path
-        startExport([(item, destURL)])
+        guard savePanel.runModal() == .OK, let requestedURL = savePanel.url else { return }
+        let safe = Self.safeSingleExportURL(
+            requested: requestedURL,
+            protectedSourcePathsLowercased: protectedSourcePathsLowercased
+        )
+        lastExportFolderPath = safe.url.deletingLastPathComponent().path
+        if safe.avoidedOverwrite {
+            statusBannerMessage = "Preserved original scan · exporting as \(safe.url.lastPathComponent)"
+        }
+        startExport([(item, safe.url)])
     }
 
     public func batchExportRoll() {
@@ -1644,6 +2471,9 @@ public final class FilmRollViewModel: ObservableObject {
         guard !isExporting else {
             statusBannerMessage = "An export is already running"
             return
+        }
+        if isCropping {
+            applyCrop()
         }
         let openPanel = NSOpenPanel()
         openPanel.title = "Select Destination Folder for Batch Export"
@@ -1677,15 +2507,15 @@ public final class FilmRollViewModel: ObservableObject {
         case cancelled
     }
 
-    /// Exports off the main thread (2 frames at a time) with progress + cancel. Settings are captured up front,
+    /// Exports off the main thread (2 frames at a time, or 1 for >30MP) with progress + cancel. Settings are captured up front,
     /// so editing while an export runs doesn't affect it.
     func startExport(_ jobs: [(FilmItem, URL)]) {
         guard !jobs.isEmpty, exportTask == nil else { return }
         flushSidecars()
-        let as16 = exportAs16BitTIFF
+        let format = exportFormat
         let quality = exportQualityPercent / 100.0
         let scale = exportScalePercent / 100.0
-        let firstDims = outputDimensions(for: jobs[0].0, scale: scale)
+        let firstDims = outputDimensions(for: jobs[0].0, scale: scale, ignoreCrop: false, useDraftCrop: false)
         var prepared: [ExportJob?] = jobs.map { item, url in
             ExportJob(
                 snapshot: item.exportSnapshot(),
@@ -1694,22 +2524,28 @@ public final class FilmRollViewModel: ObservableObject {
                 metadata: embedFilmMetadata ? exportMetadata(for: item) : nil
             )
         }
-        let formatLabel = as16 ? "16-bit TIFF" : "JPEG \(Int(exportQualityPercent))%"
+        let formatLabel: String
+        switch format {
+        case .jpeg: formatLabel = "JPEG \(Int(exportQualityPercent))%"
+        case .tiff16: formatLabel = "16-bit TIFF"
+        case .png: formatLabel = "PNG"
+        }
         let total = prepared.count
+        let hasHighMPFrame = jobs.contains { Int64($0.0.nativeWidth) * Int64($0.0.nativeHeight) > 30_000_000 }
         exportActivity = BackgroundActivity(kind: .exporting, title: "Exporting", completed: 0, total: total)
         statusBannerMessage = "Exporting \(total) frame(s) as \(formatLabel)…"
 
         exportTask = Task { [weak self] in
             var written: [URL] = []
             var failures: [String] = []
-            let maxConcurrent = min(2, total)
+            let maxConcurrent = hasHighMPFrame ? 1 : min(2, total)
 
             await withTaskGroup(of: ExportOutcome.self) { group in
                 var next = 0
                 while next < maxConcurrent && !Task.isCancelled {
                     if let job = prepared[next] {
                         prepared[next] = nil
-                        group.addTask { await Self.runExportJob(job, as16: as16, quality: quality, scale: scale) }
+                        group.addTask { await Self.runExportJob(job, format: format, quality: quality, scale: scale) }
                     }
                     next += 1
                 }
@@ -1730,7 +2566,7 @@ public final class FilmRollViewModel: ObservableObject {
                         group.cancelAll()
                     } else if next < total, let job = prepared[next] {
                         prepared[next] = nil
-                        group.addTask { await Self.runExportJob(job, as16: as16, quality: quality, scale: scale) }
+                        group.addTask { await Self.runExportJob(job, format: format, quality: quality, scale: scale) }
                         next += 1
                     }
                 }
@@ -1745,18 +2581,18 @@ public final class FilmRollViewModel: ObservableObject {
             let folder = written.first?.deletingLastPathComponent().lastPathComponent ?? ""
             if Task.isCancelled {
                 let dest = folder.isEmpty ? "" : " to \(folder)"
-                self.statusBannerMessage = "Export cancelled • \(written.count)/\(total) frame(s) written\(dest)"
+                self.statusBannerMessage = "Export cancelled · \(written.count)/\(total) frame(s) written\(dest)"
             } else if !failures.isEmpty {
-                self.statusBannerMessage = "Exported \(written.count)/\(total) • failed: \(failures.first ?? "")"
+                self.statusBannerMessage = "Exported \(written.count)/\(total) · failed: \(failures.first ?? "")"
             } else if total == 1, let url = written.first {
-                self.statusBannerMessage = "Exported \(url.lastPathComponent) (\(firstDims.width)×\(firstDims.height) px • \(formatLabel))"
+                self.statusBannerMessage = "Exported \(url.lastPathComponent) (\(firstDims.width)×\(firstDims.height) px · \(formatLabel))"
             } else {
                 self.statusBannerMessage = "Exported \(written.count) frame(s) to \(folder) (\(formatLabel))"
             }
         }
     }
 
-    nonisolated private static func runExportJob(_ job: ExportJob, as16: Bool, quality: Double, scale: Double) async -> ExportOutcome {
+    nonisolated private static func runExportJob(_ job: ExportJob, format: ExportFormat, quality: Double, scale: Double) async -> ExportOutcome {
         guard !Task.isCancelled else { return .cancelled }
         let flag = CancellationFlag()
         return await withTaskCancellationHandler {
@@ -1771,7 +2607,7 @@ public final class FilmRollViewModel: ObservableObject {
                             item: job.snapshot,
                             activeStats: job.stats,
                             destinationURL: job.url,
-                            as16BitTIFF: as16,
+                            format: format,
                             jpegQuality: quality,
                             scaleFactor: scale,
                             extraProperties: job.metadata
@@ -1787,37 +2623,81 @@ public final class FilmRollViewModel: ObservableObject {
         }
     }
 
-    /// Film metadata (stock, ISO, camera, lens, notes) as ImageIO property dictionaries.
-    public func exportMetadata(for item: FilmItem) -> [CFString: Any]? {
+    /// Folds a string to clean printable ASCII (0x20...0x7E) for EXIF UserComment,
+    /// since Apple ImageIO encodes kCGImagePropertyExifUserComment as ASCII and replaces non-ASCII chars with "?".
+    nonisolated public static func foldToPrintableASCII(_ input: String) -> String {
+        let replaced = input
+            .replacingOccurrences(of: " · ", with: " - ")
+            .replacingOccurrences(of: "·", with: "-")
+            .replacingOccurrences(of: "\u{2014}", with: "-")
+            .replacingOccurrences(of: "\u{2013}", with: "-")
+            .replacingOccurrences(of: "\u{2018}", with: "'")
+            .replacingOccurrences(of: "\u{2019}", with: "'")
+            .replacingOccurrences(of: "\u{201C}", with: "\"")
+            .replacingOccurrences(of: "\u{201D}", with: "\"")
+            .replacingOccurrences(of: "\u{2026}", with: "...")
+        let folded = replaced.folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+        let ascii = String(folded.unicodeScalars.filter { $0.value >= 0x20 && $0.value <= 0x7E })
+        return ascii.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Pure helper building ImageIO TIFF/EXIF/IPTC dictionaries from roll metadata fields.
+    nonisolated public static func buildExportMetadata(
+        title: String,
+        stock rawStock: String,
+        iso rawISO: String,
+        camera rawCamera: String,
+        lens rawLens: String,
+        notes rawNotes: String
+    ) -> [CFString: Any] {
         func clean(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let stock = clean(metaFilmStock)
-        let iso = clean(metaISO)
-        let camera = clean(metaCamera)
-        let lens = clean(metaLens)
-        let notes = clean(metaNotes)
+        let stock = clean(rawStock)
+        let iso = clean(rawISO)
+        let camera = clean(rawCamera)
+        let lens = clean(rawLens)
+        let notes = clean(rawNotes)
 
         var tiff: [CFString: Any] = [kCGImagePropertyTIFFSoftware: "Unmask for macOS"]
         var exif: [CFString: Any] = [:]
-        var iptc: [CFString: Any] = [kCGImagePropertyIPTCObjectName: item.title]
+        var iptc: [CFString: Any] = [kCGImagePropertyIPTCObjectName: title]
 
-        let isoDigits = iso.filter(\.isNumber)
+        // Extract first contiguous digit run so "400/27°" or "400 pushed 1600" parses cleanly as 400
+        let isoDigits = iso.split(whereSeparator: { !$0.isNumber }).first.map(String.init) ?? ""
         let summary = [
             stock,
             isoDigits.isEmpty ? "" : "ISO \(isoDigits)",
             camera,
             lens
         ].filter { !$0.isEmpty }.joined(separator: " · ")
-        let description = [summary, notes].filter { !$0.isEmpty }.joined(separator: " — ")
+        let description = [summary, notes].filter { !$0.isEmpty }.joined(separator: " · ")
 
         if !description.isEmpty {
             tiff[kCGImagePropertyTIFFImageDescription] = description
             iptc[kCGImagePropertyIPTCCaptionAbstract] = description
         }
-        if !camera.isEmpty { tiff[kCGImagePropertyTIFFModel] = camera }
+        if !camera.isEmpty {
+            if let spaceIdx = camera.firstIndex(of: " ") {
+                let make = String(camera[..<spaceIdx]).trimmingCharacters(in: .whitespaces)
+                let model = String(camera[camera.index(after: spaceIdx)...]).trimmingCharacters(in: .whitespaces)
+                if !make.isEmpty { tiff[kCGImagePropertyTIFFMake] = make }
+                tiff[kCGImagePropertyTIFFModel] = model.isEmpty ? camera : model
+            } else {
+                tiff[kCGImagePropertyTIFFModel] = camera
+            }
+        }
         if !lens.isEmpty { exif[kCGImagePropertyExifLensModel] = lens }
-        if let isoValue = Int(isoDigits), isoValue > 0 { exif[kCGImagePropertyExifISOSpeedRatings] = [isoValue] }
+        if !isoDigits.isEmpty {
+            let parsedISO = Int(isoDigits) ?? (isoDigits.contains(where: { $0 != "0" }) ? 65535 : 0)
+            if parsedISO > 0 {
+                exif[kCGImagePropertyExifISOSpeedRatings] = [min(parsedISO, 65535)]
+            }
+        }
+        let rawUserComment = !notes.isEmpty ? notes : (!summary.isEmpty ? summary : "")
+        let asciiComment = Self.foldToPrintableASCII(rawUserComment)
+        if !asciiComment.isEmpty {
+            exif[kCGImagePropertyExifUserComment] = asciiComment
+        }
         if !stock.isEmpty {
-            exif[kCGImagePropertyExifUserComment] = "Film: \(stock)"
             iptc[kCGImagePropertyIPTCKeywords] = [stock, "film", "negative"]
         }
         if !notes.isEmpty { iptc[kCGImagePropertyIPTCSpecialInstructions] = notes }
@@ -1828,5 +2708,17 @@ public final class FilmRollViewModel: ObservableObject {
         ]
         if !exif.isEmpty { props[kCGImagePropertyExifDictionary] = exif }
         return props
+    }
+
+    /// Film metadata (stock, ISO, camera, lens, notes) as ImageIO property dictionaries.
+    public func exportMetadata(for item: FilmItem) -> [CFString: Any]? {
+        Self.buildExportMetadata(
+            title: item.title,
+            stock: metaFilmStock,
+            iso: metaISO,
+            camera: metaCamera,
+            lens: metaLens,
+            notes: metaNotes
+        )
     }
 }

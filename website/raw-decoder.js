@@ -51,7 +51,7 @@
     if (!d) return false;
     if (d.fatal) return true;
     const msg = String(d.message || "");
-    return /\bAborted\b|RuntimeError|unreachable|memory access out of bounds|table index is out of bounds/i.test(msg);
+    return /\bAborted\b|RuntimeError|CompileError|LinkError|unreachable|memory access out of bounds|table index is out of bounds/i.test(msg);
   }
 
   function makeAbortError() {

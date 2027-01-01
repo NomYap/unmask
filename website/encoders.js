@@ -107,7 +107,8 @@
     const filmStock = m.filmStock ? String(m.filmStock).trim() : "";
     const lens = m.lens ? String(m.lens).trim() : "";
     const notes = m.notes ? String(m.notes).trim() : "";
-    const isoRaw = m.iso != null && String(m.iso).trim() !== "" ? parseInt(String(m.iso).replace(/[^\d]/g, ""), 10) : 0;
+    const isoMatch = m.iso != null ? String(m.iso).match(/\d+/) : null;
+    const isoRaw = isoMatch ? parseInt(isoMatch[0], 10) : 0;
     const iso = Number.isFinite(isoRaw) && isoRaw >= 1 && isoRaw <= 65535 ? isoRaw : 0;
     const parts = [];
     if (filmStock) parts.push(`Film: ${filmStock}`);
@@ -115,13 +116,15 @@
     if (lens) parts.push(`Lens: ${lens}`);
     if (notes) parts.push(notes);
     const asciiParts = parts.map(transliterateAscii).filter(Boolean);
-    const hasExplicitOrig = Object.prototype.hasOwnProperty.call(m, "dateTimeOriginal");
-    const dateTimeOriginal = hasExplicitOrig
+    // Analog capture time (DateTimeOriginal, tag 36867) is only written when explicitly provided
+    // via dateTimeOriginal (or preserved from an existing JPEG); digital scan-camera timestamps
+    // passed via dateTime / dateTimeDigitized record digitization time in DateTimeDigitized (36868).
+    const dateTimeOriginal = Object.prototype.hasOwnProperty.call(m, "dateTimeOriginal")
       ? fmtDateOptional(m.dateTimeOriginal)
-      : fmtDateOptional(m.dateTime);
+      : "";
     const dateTimeDigitized = Object.prototype.hasOwnProperty.call(m, "dateTimeDigitized")
       ? fmtDateOptional(m.dateTimeDigitized)
-      : dateTimeOriginal;
+      : fmtDateOptional(m.dateTime);
     return {
       software,
       make,
@@ -218,7 +221,7 @@
     if (meta.iso > 0) sh(34855, meta.iso);
     exif.push({ tag: 36864, type: 7, count: 4, bytes: new Uint8Array([0x30, 0x32, 0x33, 0x32]) });
     const origDt = meta.dateTimeOriginal || (fallbackDates && fallbackDates.dateTimeOriginal) || "";
-    const digDt = meta.dateTimeDigitized || (fallbackDates && fallbackDates.dateTimeDigitized) || origDt;
+    const digDt = meta.dateTimeDigitized || (fallbackDates && fallbackDates.dateTimeDigitized) || "";
     if (origDt) pushAsciiTag(exif, 36867, origDt);
     if (digDt) pushAsciiTag(exif, 36868, digDt);
     const commentSource = meta.notes || meta.description;
@@ -424,7 +427,7 @@
 
   // 3. Zero-Dependency Streaming Blob-Backed Store-Mode ZIP / ZIP64 Builder (CRC-32, UTF-8)
   let crcTbl = null;
-  function crc32(bytes) {
+  function getCrcTable() {
     if (!crcTbl) {
       crcTbl = new Uint32Array(256);
       for (let i = 0; i < 256; i++) {
@@ -433,6 +436,11 @@
         crcTbl[i] = c >>> 0;
       }
     }
+    return crcTbl;
+  }
+
+  function crc32Update(crc, bytes) {
+    const tbl = getCrcTable();
     const u8 = bytes instanceof Uint8Array
       ? bytes
       : bytes instanceof ArrayBuffer
@@ -440,9 +448,17 @@
         : ArrayBuffer.isView(bytes)
           ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
           : new Uint8Array(0);
-    let c = 0xffffffff;
-    for (let i = 0; i < u8.length; i++) c = crcTbl[(c ^ u8[i]) & 0xff] ^ (c >>> 8);
-    return (c ^ 0xffffffff) >>> 0;
+    let c = (crc === undefined ? 0xffffffff : crc) >>> 0;
+    for (let i = 0; i < u8.length; i++) c = tbl[(c ^ u8[i]) & 0xff] ^ (c >>> 8);
+    return c >>> 0;
+  }
+
+  function crc32Finish(crc) {
+    return ((crc ^ 0xffffffff) >>> 0);
+  }
+
+  function crc32(bytes) {
+    return crc32Finish(crc32Update(0xffffffff, bytes));
   }
 
   function writeU64LE(dv, offset, value) {
@@ -477,17 +493,14 @@
 
       let payload, sz, crc;
       if (f.blob !== undefined && f.blob !== null) {
+        if (typeof f.crc !== "number" || !Number.isFinite(f.crc)) {
+          throw new Error(`ZIP entry "${name}" with blob payload requires a finite numeric crc`);
+        }
         payload = f.blob;
         sz = typeof f.size === "number" && Number.isFinite(f.size) && f.size >= 0
           ? Math.floor(f.size)
           : (typeof f.blob.size === "number" ? f.blob.size : (f.blob.byteLength || 0));
-        if (typeof f.crc === "number" && Number.isFinite(f.crc)) {
-          crc = f.crc >>> 0;
-        } else if (f.blob instanceof Uint8Array || ArrayBuffer.isView(f.blob) || f.blob instanceof ArrayBuffer) {
-          crc = crc32(f.blob);
-        } else {
-          crc = 0;
-        }
+        crc = f.crc >>> 0;
       } else {
         const db = f.data instanceof Uint8Array ? f.data : f.data instanceof ArrayBuffer ? new Uint8Array(f.data)
           : ArrayBuffer.isView(f.data) ? new Uint8Array(f.data.buffer, f.data.byteOffset, f.data.byteLength) : new Uint8Array(0);
@@ -602,5 +615,5 @@
     return new Blob(parts, { type: "application/zip" });
   }
 
-  global.UnmaskEncoders = { encodeTIFF16, injectJPEGExif, crc32, buildStoreZip };
+  global.UnmaskEncoders = { encodeTIFF16, injectJPEGExif, crc32, crc32Update, crc32Finish, buildStoreZip };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-// NOTE: no @State anywhere — all UI state lives on FilmRollViewModel (the SwiftUI macro plugin is unavailable in this build setup).
+// NOTE: no @State anywhere: all UI state lives on FilmRollViewModel (the SwiftUI macro plugin is unavailable in this build setup).
 
 public struct MainWorkspaceView: View {
     @ObservedObject public var viewModel: FilmRollViewModel
@@ -14,6 +14,10 @@ public struct MainWorkspaceView: View {
     public var body: some View {
         VStack(spacing: 0) {
             topToolbar
+            if viewModel.isCropping {
+                Divider().background(Color.black)
+                cropToolbar
+            }
             Divider().background(Color.black)
 
             HStack(spacing: 0) {
@@ -56,7 +60,7 @@ public struct MainWorkspaceView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(.orange)
-            .help("Import RAW/TIFF/JPEG negatives or a whole folder (⌘O) — or drag them onto the window")
+            .help("Import RAW/TIFF/JPEG negatives or a whole folder (⌘O) or drag them onto the window")
 
             HStack(spacing: 2) {
                 Button(action: { viewModel.undo(allowTextFieldUndo: false) }) {
@@ -85,7 +89,7 @@ public struct MainWorkspaceView: View {
             Spacer(minLength: 4)
 
             HStack(spacing: 6) {
-                Button(action: { viewModel.isPickingFilmBase.toggle() }) {
+                Button(action: { viewModel.togglePickFilmBase() }) {
                     Label(
                         viewModel.isPickingFilmBase ? "Click Rebate…" : "Pick Base",
                         systemImage: "eyedropper.halffull"
@@ -94,7 +98,7 @@ public struct MainWorkspaceView: View {
                 .buttonStyle(.bordered)
                 .tint(viewModel.isPickingFilmBase ? .orange : .secondary)
                 .disabled(!hasItems)
-                .help("Click the unexposed orange film border to calibrate the mask (⇧⌘B, Esc cancels)")
+                .help("Click the blank orange film border if colours look off (⇧⌘B · Esc cancels)")
 
                 if viewModel.selectedItem?.recipe.hasCustomFilmBase == true {
                     Button("Auto") {
@@ -106,18 +110,23 @@ public struct MainWorkspaceView: View {
                 }
 
                 HStack(spacing: 2) {
+                    Button(action: { viewModel.toggleCropMode() }) {
+                        Image(systemName: "crop")
+                    }
+                    .tint((viewModel.isCropping || viewModel.selectedItem?.recipe.crop != nil) ? .orange : .secondary)
+                    .help("Crop frame (C)")
+                    Button(action: { viewModel.flipSelectedHorizontal() }) {
+                        Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+                    }
+                    .help("Flip horizontal (H)")
                     Button(action: { viewModel.rotateSelected(clockwise: false) }) {
                         Image(systemName: "rotate.left")
                     }
-                    .help("Rotate 90° Counter-Clockwise (⌘[)")
+                    .help("Rotate left 90° (⌘[)")
                     Button(action: { viewModel.rotateSelected(clockwise: true) }) {
                         Image(systemName: "rotate.right")
                     }
-                    .help("Rotate 90° Clockwise (⌘])")
-                    Button(action: { viewModel.updateSelectedRecipe { $0.flipHorizontal.toggle() } }) {
-                        Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
-                    }
-                    .help("Flip Horizontal")
+                    .help("Rotate right 90° (⌘])")
                 }
                 .buttonStyle(.bordered)
                 .disabled(!hasItems)
@@ -142,7 +151,7 @@ public struct MainWorkspaceView: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(!hasItems || viewModel.isExporting)
-                .help("Export the current frame as \(viewModel.exportAs16BitTIFF ? "16-bit TIFF" : "JPEG") (⌘E)")
+                .help("Export the current frame as \(viewModel.exportFormat.pickerLabel) (⌘E)")
 
                 Button(action: { viewModel.batchExportRoll() }) {
                     Label(
@@ -163,6 +172,71 @@ public struct MainWorkspaceView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .background(Color(red: 0.14, green: 0.14, blue: 0.16))
+    }
+
+    // MARK: - Interactive Crop Bar (visible only while cropping)
+    private var cropToolbar: some View {
+        HStack(spacing: 8) {
+            Text("Aspect")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(.secondary)
+
+            HStack(spacing: 3) {
+                ForEach(CropAspect.allCases) { aspect in
+                    let active = (viewModel.cropAspect == aspect)
+                    Button(aspect.label) {
+                        viewModel.setCropAspect(aspect)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(active ? .orange : .secondary)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            if let item = viewModel.selectedItem {
+                let dims = viewModel.draftCropPixelDimensions(for: item)
+                Text("\(dims.width) × \(dims.height) px")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundColor(.orange)
+            }
+
+            Button("Apply") {
+                viewModel.applyCrop()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+            .controlSize(.small)
+            .help("Apply crop (Enter)")
+
+            if viewModel.items.count >= 2 {
+                Button("Apply to Roll") {
+                    viewModel.applyCropToRoll()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Use this crop on every frame in the roll")
+            }
+
+            Button("Reset Crop") {
+                viewModel.resetDraftCrop()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("Reset to the full frame")
+
+            Button("Cancel") {
+                viewModel.cancelCrop()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("Cancel crop (Esc)")
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(Color(red: 0.12, green: 0.12, blue: 0.14))
     }
 
     // MARK: - Center Viewport & Bottom Filmstrip
@@ -214,7 +288,7 @@ public struct MainWorkspaceView: View {
                     .foregroundColor(.orange.opacity(0.85))
                 Text("Drop a roll of film negatives here")
                     .font(.system(size: 18, weight: .semibold, design: .rounded))
-                Text("Camera RAW (NEF, CR3, ARW, DNG…), TIFF, JPEG or PNG — files or whole folders.\nEvery frame is converted automatically.")
+                Text("Camera RAW (NEF, CR3, ARW, DNG…), TIFF, JPEG or PNG. Files or whole folders.\nEvery frame is converted automatically.")
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -333,8 +407,13 @@ public struct MainWorkspaceView: View {
                 RoundedRectangle(cornerRadius: 1)
                     .stroke(viewModel.isPickingFilmBase ? Color.orange : Color.clear, lineWidth: 2)
             )
+            .overlay {
+                if viewModel.isCropping {
+                    cropOverlayView(imageSize: size)
+                }
+            }
             .onTapGesture(coordinateSpace: .local) { location in
-                guard viewModel.isPickingFilmBase else { return }
+                guard viewModel.isPickingFilmBase, !viewModel.isCropping else { return }
                 let u = min(max(location.x / max(1.0, size.width), 0.0), 1.0)
                 let v = min(max(location.y / max(1.0, size.height), 0.0), 1.0)
                 NSCursor.arrow.set()
@@ -342,19 +421,152 @@ public struct MainWorkspaceView: View {
             }
             .onHover { hovering in
                 viewModel.isHoveringPreview = hovering
-                if hovering && viewModel.isPickingFilmBase {
+                if hovering && viewModel.isPickingFilmBase && !viewModel.isCropping {
                     NSCursor.crosshair.set()
                 } else {
                     NSCursor.arrow.set()
                 }
             }
             .onChange(of: viewModel.isPickingFilmBase) { _, picking in
-                if picking && viewModel.isHoveringPreview {
+                if picking && viewModel.isHoveringPreview && !viewModel.isCropping {
                     NSCursor.crosshair.set()
                 } else {
                     NSCursor.arrow.set()
                 }
             }
+    }
+
+    /// Interactive non-destructive crop overlay rendered directly over the image frame (zero @State).
+    private func cropOverlayView(imageSize: CGSize) -> some View {
+        let crop = viewModel.draftCrop
+        let rect = CGRect(
+            x: crop.x * imageSize.width,
+            y: crop.y * imageSize.height,
+            width: crop.w * imageSize.width,
+            height: crop.h * imageSize.height
+        )
+        let dims = viewModel.selectedItem.map { viewModel.draftCropPixelDimensions(for: $0) }
+
+        return ZStack(alignment: .topLeading) {
+            // Darkened outer mask hiding white inverted film-holder surround
+            Path { path in
+                path.addRect(CGRect(origin: .zero, size: imageSize))
+                path.addRect(rect)
+            }
+            .fill(Color.black.opacity(0.65), style: FillStyle(eoFill: true))
+            .allowsHitTesting(false)
+
+            // Interior move drag area
+            Rectangle()
+                .fill(Color.clear)
+                .contentShape(Rectangle())
+                .frame(width: max(1, rect.width), height: max(1, rect.height))
+                .position(x: rect.midX, y: rect.midY)
+                .gesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .named("cropSpace"))
+                        .onChanged { value in
+                            viewModel.updateCropDrag(handle: .move, translation: value.translation, imageSize: imageSize)
+                        }
+                        .onEnded { _ in
+                            viewModel.endCropDrag()
+                        }
+                )
+
+            // Crisp border + rule-of-thirds grid
+            Path { path in
+                path.addRect(rect)
+                let v1 = rect.minX + rect.width / 3.0
+                let v2 = rect.minX + rect.width * 2.0 / 3.0
+                let h1 = rect.minY + rect.height / 3.0
+                let h2 = rect.minY + rect.height * 2.0 / 3.0
+                path.move(to: CGPoint(x: v1, y: rect.minY))
+                path.addLine(to: CGPoint(x: v1, y: rect.maxY))
+                path.move(to: CGPoint(x: v2, y: rect.minY))
+                path.addLine(to: CGPoint(x: v2, y: rect.maxY))
+                path.move(to: CGPoint(x: rect.minX, y: h1))
+                path.addLine(to: CGPoint(x: rect.maxX, y: h1))
+                path.move(to: CGPoint(x: rect.minX, y: h2))
+                path.addLine(to: CGPoint(x: rect.maxX, y: h2))
+            }
+            .stroke(Color.white.opacity(0.45), lineWidth: 0.75)
+            .allowsHitTesting(false)
+
+            Path { path in
+                path.addRect(rect)
+            }
+            .stroke(Color.white.opacity(0.95), lineWidth: 1.5)
+            .allowsHitTesting(false)
+
+            // Live cropped pixel dimensions pill
+            if let dims, rect.width >= 90 && rect.height >= 36 {
+                Text("\(dims.width) × \(dims.height) px")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.black.opacity(0.72))
+                    .cornerRadius(4)
+                    .position(x: rect.midX, y: max(rect.minY + 16, min(rect.maxY - 16, rect.minY + 18)))
+                    .allowsHitTesting(false)
+            }
+
+            // 4 edge handles
+            cropEdgeHandle(.n, at: CGPoint(x: rect.midX, y: rect.minY), horizontal: true, imageSize: imageSize)
+            cropEdgeHandle(.s, at: CGPoint(x: rect.midX, y: rect.maxY), horizontal: true, imageSize: imageSize)
+            cropEdgeHandle(.w, at: CGPoint(x: rect.minX, y: rect.midY), horizontal: false, imageSize: imageSize)
+            cropEdgeHandle(.e, at: CGPoint(x: rect.maxX, y: rect.midY), horizontal: false, imageSize: imageSize)
+
+            // 4 corner handles
+            cropCornerHandle(.nw, at: CGPoint(x: rect.minX, y: rect.minY), imageSize: imageSize)
+            cropCornerHandle(.ne, at: CGPoint(x: rect.maxX, y: rect.minY), imageSize: imageSize)
+            cropCornerHandle(.sw, at: CGPoint(x: rect.minX, y: rect.maxY), imageSize: imageSize)
+            cropCornerHandle(.se, at: CGPoint(x: rect.maxX, y: rect.maxY), imageSize: imageSize)
+        }
+        .frame(width: imageSize.width, height: imageSize.height)
+        .coordinateSpace(name: "cropSpace")
+    }
+
+    private func cropCornerHandle(_ handle: CropDragHandle, at point: CGPoint, imageSize: CGSize) -> some View {
+        ZStack {
+            Color.clear.frame(width: 24, height: 24)
+            RoundedRectangle(cornerRadius: 2.5)
+                .fill(Color.white)
+                .overlay(RoundedRectangle(cornerRadius: 2.5).stroke(Color.orange, lineWidth: 1.5))
+                .frame(width: 11, height: 11)
+                .shadow(color: .black.opacity(0.6), radius: 2)
+        }
+        .contentShape(Rectangle())
+        .position(point)
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .named("cropSpace"))
+                .onChanged { value in
+                    viewModel.updateCropDrag(handle: handle, translation: value.translation, imageSize: imageSize)
+                }
+                .onEnded { _ in
+                    viewModel.endCropDrag()
+                }
+        )
+    }
+
+    private func cropEdgeHandle(_ handle: CropDragHandle, at point: CGPoint, horizontal: Bool, imageSize: CGSize) -> some View {
+        ZStack {
+            Color.clear.frame(width: 24, height: 24)
+            Capsule()
+                .fill(Color.white.opacity(0.95))
+                .frame(width: horizontal ? 22 : 5, height: horizontal ? 5 : 22)
+                .shadow(color: .black.opacity(0.6), radius: 2)
+        }
+        .contentShape(Rectangle())
+        .position(point)
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .named("cropSpace"))
+                .onChanged { value in
+                    viewModel.updateCropDrag(handle: handle, translation: value.translation, imageSize: imageSize)
+                }
+                .onEnded { _ in
+                    viewModel.endCropDrag()
+                }
+        )
     }
 
     private var viewportHUD: some View {
@@ -382,7 +594,7 @@ public struct MainWorkspaceView: View {
                 }
                 Spacer()
 
-                if hasItems {
+                if hasItems && !viewModel.isCropping {
                     let isPreset = abs(viewModel.zoomScale - 1.0) < 0.001
                         || abs(viewModel.zoomScale - 1.5) < 0.001
                         || abs(viewModel.zoomScale - 2.0) < 0.001
@@ -548,7 +760,7 @@ public struct MainWorkspaceView: View {
                     )
 
                     if viewModel.multiSelectionCount > 1 {
-                        Label("\(viewModel.multiSelectionCount) frames selected — edits apply to \(item.title); Sync or ⇧⌘V copies them to the selection", systemImage: "square.stack.3d.down.right")
+                        Label("\(viewModel.multiSelectionCount) frames selected · edits apply to \(item.title); Sync or ⇧⌘V copies them to the selection", systemImage: "square.stack.3d.down.right")
                             .font(.system(size: 10, weight: .medium))
                             .foregroundColor(.orange)
                             .fixedSize(horizontal: false, vertical: true)
@@ -604,12 +816,12 @@ public struct MainWorkspaceView: View {
 
                     Spacer()
 
-                    Button("Reset") {
+                    Button("Reset Sliders") {
                         viewModel.updateRecipe(for: itemID) { $0.resetAdjustments() }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .help("Reset all adjustments of this frame (⇧⌘R)")
+                    .help("Reset all tone and colour sliders of this frame (⇧⌘R)")
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -644,25 +856,29 @@ public struct MainWorkspaceView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text("Conversion Mode")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(.secondary)
 
-                    Picker("", selection: Binding(
-                        get: { viewModel.items.first(where: { $0.id == itemID })?.recipe.conversionModel ?? .calibratedC41 },
-                        set: { mode in
-                            guard viewModel.selectedItem?.id == itemID,
-                                  let current = viewModel.selectedItem?.recipe.conversionModel,
-                                  mode != current else { return }
-                            viewModel.updateRecipe(for: itemID) { $0.conversionModel = mode }
-                        }
-                    )) {
+                    HStack(spacing: 4) {
                         ForEach(ConversionModel.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
+                            let selected = (item.recipe.conversionModel == mode)
+                            Button(action: {
+                                guard viewModel.selectedItem?.id == itemID,
+                                      viewModel.selectedItem?.recipe.conversionModel != mode else { return }
+                                viewModel.updateRecipe(for: itemID) { $0.conversionModel = mode }
+                            }) {
+                                Text(mode.displayName)
+                                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .tint(selected ? .orange : .secondary)
+                            .help(mode.subtitle)
                         }
                     }
-                    .labelsHidden()
 
                     Text(item.recipe.conversionModel.subtitle)
                         .font(.system(size: 10))
@@ -670,7 +886,7 @@ public struct MainWorkspaceView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                if item.frameStats.hasFittedReference {
+                if item.recipe.hasFittedReference || item.frameStats.hasFittedReference {
                     HStack {
                         Label("Reference fit active", systemImage: "checkmark.seal.fill")
                             .font(.system(size: 10, weight: .semibold))
@@ -686,7 +902,7 @@ public struct MainWorkspaceView: View {
 
                 VStack(spacing: 3) {
                     HStack {
-                        Text("Density Exponent (ref_exp)")
+                        Text("Density")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundColor(.primary.opacity(0.9))
                         Spacer()
@@ -698,6 +914,7 @@ public struct MainWorkspaceView: View {
                     .onTapGesture(count: 2) {
                         viewModel.updateRecipe(for: itemID) { $0.refExponent = 1.0 }
                     }
+                    .help("Adjusts emulsion contrast. Double-click label to reset.")
 
                     Slider(value: recipeBinding(for: itemID, \.refExponent, key: "refExponent", neutral: 1.0), in: 0.50...1.80)
                         .controlSize(.small)
@@ -716,7 +933,7 @@ public struct MainWorkspaceView: View {
                 basicSlider(label: "Highlights", value: recipeBinding(for: id, \.highlights, key: "highlights"))
                 basicSlider(label: "Shadows", value: recipeBinding(for: id, \.shadows, key: "shadows"))
                 basicSlider(label: "Blacks", value: recipeBinding(for: id, \.blacks, key: "blacks"))
-                basicSlider(label: "Detail & Sharpness", value: recipeBinding(for: id, \.sharpness, key: "sharpness"))
+                basicSlider(label: "Sharpness", value: recipeBinding(for: id, \.sharpness, key: "sharpness"))
             }
             .padding(6)
         }
@@ -727,7 +944,7 @@ public struct MainWorkspaceView: View {
         return GroupBox(label: sectionHeader("COLOR BALANCE", icon: "paintpalette.fill")) {
             VStack(spacing: 12) {
                 colorGradientSlider(
-                    label: "Warmth (Temp)",
+                    label: "Warmth",
                     leftColor: .blue,
                     rightColor: .yellow,
                     value: recipeBinding(for: id, \.temperature, key: "temperature")
@@ -745,18 +962,18 @@ public struct MainWorkspaceView: View {
     }
 
     private func exportSection(_ item: FilmItem) -> some View {
-        GroupBox(label: sectionHeader("EXPORT", icon: "square.and.arrow.up")) {
+        let outputFileName = "\(viewModel.exportBaseName(for: item)).\(viewModel.exportFileExtension)"
+        return GroupBox(label: sectionHeader("EXPORT", icon: "square.and.arrow.up")) {
             VStack(alignment: .leading, spacing: 10) {
                 formatPicker
 
-                VStack(spacing: 3) {
-                    let dims = viewModel.outputDimensions(for: item)
+                VStack(alignment: .leading, spacing: 3) {
                     HStack {
                         Text("Output Size")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundColor(.primary.opacity(0.9))
                         Spacer()
-                        Text("\(Int(viewModel.exportScalePercent))% • \(dims.width)×\(dims.height) px")
+                        Text("\(Int(viewModel.exportScalePercent))%")
                             .font(.system(size: 10, weight: .semibold, design: .monospaced))
                             .foregroundColor(.orange)
                     }
@@ -767,11 +984,38 @@ public struct MainWorkspaceView: View {
 
                     Slider(value: $viewModel.exportScalePercent, in: 25...100, step: 5)
                         .controlSize(.small)
+
+                    Text(viewModel.estimatedExportMetaText(for: item))
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
 
                 qualitySlider
 
-                filenameField(preview: "\(viewModel.exportBaseName(for: item)).\(viewModel.exportFileExtension)")
+                filenameField
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(outputFileName)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .help(outputFileName)
+
+                    Button(action: { viewModel.exportSelectedFrame() }) {
+                        Label(viewModel.exportFormat.exportButtonTitle, systemImage: "square.and.arrow.up")
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .disabled(viewModel.isExporting)
+                    .help("Export the current frame as \(viewModel.exportFormat.pickerLabel) (⌘E)")
+                }
 
                 if let folder = viewModel.lastExportFolderURL {
                     HStack(spacing: 4) {
@@ -802,31 +1046,30 @@ public struct MainWorkspaceView: View {
             VStack(alignment: .leading, spacing: 10) {
                 formatPicker
                 qualitySlider
-                filenameField(preview: nil)
+                filenameField
             }
             .padding(6)
         }
     }
 
     private var formatPicker: some View {
-        HStack {
+        VStack(alignment: .leading, spacing: 4) {
             Text("Format")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundColor(.primary.opacity(0.9))
-            Spacer()
-            Picker("", selection: $viewModel.exportAs16BitTIFF) {
-                Text("JPEG").tag(false)
-                Text("16-bit TIFF").tag(true)
+            Picker("", selection: $viewModel.exportFormat) {
+                ForEach(ExportFormat.allCases) { fmt in
+                    Text(fmt.pickerLabel).tag(fmt)
+                }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 160)
         }
     }
 
     @ViewBuilder
     private var qualitySlider: some View {
-        if !viewModel.exportAs16BitTIFF {
+        if viewModel.exportFormat == .jpeg {
             VStack(spacing: 3) {
                 HStack {
                     Text("JPEG Quality")
@@ -848,21 +1091,11 @@ public struct MainWorkspaceView: View {
         }
     }
 
-    private func filenameField(preview: String?) -> some View {
+    private var filenameField: some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack {
-                Text("File Name")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.primary.opacity(0.9))
-                Spacer()
-                if let preview {
-                    Text(preview)
-                        .font(.system(size: 9, design: .monospaced))
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
+            Text("File Name")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(.primary.opacity(0.9))
             TextField(FilmRollViewModel.defaultFilenameTemplate, text: $viewModel.exportFilenameTemplate)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 11, design: .monospaced))
@@ -876,6 +1109,10 @@ public struct MainWorkspaceView: View {
         GroupBox {
             DisclosureGroup(isExpanded: $viewModel.showMetadataSection) {
                 VStack(alignment: .leading, spacing: 7) {
+                    Text("Enter your film stock and analog camera once per roll. Your scan file's EXIF records the digital scanner, not the film.")
+                        .font(.system(size: 9.5))
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Toggle("Embed in exported files", isOn: $viewModel.embedFilmMetadata)
                         .font(.system(size: 11))
                         .toggleStyle(.checkbox)

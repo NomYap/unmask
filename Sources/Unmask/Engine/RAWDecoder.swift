@@ -16,6 +16,17 @@ public enum RAWDecoder {
         "tif", "tiff", "png", "jpg", "jpeg", "heic"
     ])
 
+    /// Guardrails against malformed TIFF/image dimension bombs (32768px max edge, 120 MP max area).
+    public static let maxImageDimension: Int = 32768
+    public static let maxImagePixels: Int64 = 120_000_000
+
+    @inline(__always)
+    internal static func areDimensionsWithinLimits(width: Int, height: Int) -> Bool {
+        width >= 1 && height >= 1
+            && width <= maxImageDimension && height <= maxImageDimension
+            && Int64(width) * Int64(height) <= maxImagePixels
+    }
+
     private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     private static let extendedSRGBSpace = CGColorSpace(name: CGColorSpace.extendedSRGB) ?? srgbSpace
     private static let linearSRGBSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -98,7 +109,7 @@ public enum RAWDecoder {
 
             let recipe = FilmEditRecipe()
             // Analyze on the unblurred working buffer (strided ~240x160 samples, ~2ms) so sharp repeating textures
-            // don't suffer box-filter median shift relative to full-resolution RawTherapee statistics.
+            // don't suffer box-filter median shift relative to full-resolution transmittance statistics.
             let stats = RollAnalyzer.analyzeFrame(
                 width: fullW,
                 height: fullH,
@@ -170,6 +181,11 @@ public enum RAWDecoder {
                 return nil
             }
             let props = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any]
+            if let pw = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+               let ph = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+               pw > 0, ph > 0, !areDimensionsWithinLimits(width: pw, height: ph) {
+                return nil
+            }
             let orient = readEXIFOrientation(from: props)
 
             let decodeOptions: [CFString: Any] = [
@@ -177,7 +193,7 @@ public enum RAWDecoder {
                 kCGImageSourceShouldAllowFloat: true
             ]
             guard let cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, decodeOptions as CFDictionary),
-                  cgImage.width >= 1, cgImage.height >= 1 else {
+                  areDimensionsWithinLimits(width: cgImage.width, height: cgImage.height) else {
                 return nil
             }
 
@@ -211,6 +227,11 @@ public enum RAWDecoder {
                 return nil
             }
             let props = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any]
+            if let pw = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+               let ph = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+               pw > 0, ph > 0, !areDimensionsWithinLimits(width: pw, height: ph) {
+                return nil
+            }
             let orient = readEXIFOrientation(from: props)
 
             let decodeOptions: [CFString: Any] = [
@@ -218,7 +239,7 @@ public enum RAWDecoder {
                 kCGImageSourceShouldAllowFloat: true
             ]
             guard let validCGImage = CGImageSourceCreateImageAtIndex(imageSource, 0, decodeOptions as CFDictionary),
-                  validCGImage.width >= 1, validCGImage.height >= 1 else {
+                  areDimensionsWithinLimits(width: validCGImage.width, height: validCGImage.height) else {
                 return nil
             }
 
@@ -273,7 +294,7 @@ public enum RAWDecoder {
             rawFilter.baselineExposure = 0.0
             rawFilter.exposure = -1.5
 
-            // Preserve optical resolution and fine film grain (matches RawTherapee RCD + post-demosaic sharpness)
+            // Preserve optical resolution and fine film grain (full optical capture sharpness after demosaic)
             if rawFilter.isLuminanceNoiseReductionSupported {
                 rawFilter.luminanceNoiseReductionAmount = 0.0
             }
@@ -425,15 +446,19 @@ public enum RAWDecoder {
 
         // Fallback 8-bit path if float context unsupported
         var rawBytes = Array<UInt8>(repeating: 0, count: width * height * 4)
-        if let ctx = CGContext(
-            data: &rawBytes,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: srgbSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) {
+        rawBytes.withUnsafeMutableBytes { rawBuf in
+            guard let base = rawBuf.baseAddress,
+                  let ctx = CGContext(
+                      data: base,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: width * 4,
+                      space: srgbSpace,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else {
+                return
+            }
             ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
             ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
             ctx.concatenate(transform)

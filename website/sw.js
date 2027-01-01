@@ -1,17 +1,17 @@
-/* Unmask Web Studio Service Worker (v0.2.1)
+/* Unmask Web Studio Service Worker (v0.3.4)
    - Cache-busting { cache: "reload" } precache (no HTTP disk cache poisoning; never swallows install failure)
    - Network-first for HTML & unversioned files so deploys arrive immediately without HTML/JS version skew
-   - Exact-query versioned shell matching (?v=0.2.1) + immutable self-hosted WOFF2 fonts with offline fallback
+   - Exact-query versioned shell matching (?v=0.3.4) + immutable self-hosted WOFF2 fonts with offline fallback
+   - Decoupled WASM_CACHE ("unmask-wasm-libraw-0.22.1") so CSS/JS updates never purge unchanged libraw.wasm
    - Strictly lazy caching for /wasm/*, /raw-worker.js, and sample JPEGs (NEVER pre-cached on cold load) */
 
-const APP_VERSION = "0.2.1";
+const APP_VERSION = "0.3.4";
 const SHELL_CACHE = `unmask-shell-v${APP_VERSION}`;
-const WASM_CACHE = `unmask-wasm-v${APP_VERSION}`;
+const WASM_CACHE = "unmask-wasm-libraw-0.22.1";
 const KEEP_CACHES = new Set([SHELL_CACHE, WASM_CACHE]);
 
 const SHELL_URLS = [
   "/",
-  "/index.html",
   `/styles.css?v=${APP_VERSION}`,
   `/converter.js?v=${APP_VERSION}`,
   `/encoders.js?v=${APP_VERSION}`,
@@ -56,27 +56,29 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-async function matchWithFallback(cache, req, isNavigation) {
-  const exact = await cache.match(req, { ignoreSearch: false });
+async function matchWithFallback(cache, cacheKey, isNavigation) {
+  const exact = await cache.match(cacheKey, { ignoreSearch: false });
   if (exact) return exact;
-  const loose = await cache.match(req, { ignoreSearch: true });
+  const loose = await cache.match(cacheKey, { ignoreSearch: true });
   if (loose) return loose;
   if (isNavigation) {
-    return (await cache.match("/")) || (await cache.match("/index.html"));
+    return await cache.match("/");
   }
   return undefined;
 }
 
 async function networkFirst(req, cacheName, isNavigation) {
   const cache = await caches.open(cacheName);
+  const url = new URL(req.url);
+  const cacheKey = isNavigation ? new Request(url.origin + url.pathname) : req;
   try {
     const res = await fetch(req);
-    if (res && res.ok) {
-      cache.put(req, res.clone()).catch(() => {});
+    if (res && res.ok && !res.redirected) {
+      cache.put(cacheKey, res.clone()).catch(() => {});
     }
     return res;
   } catch (err) {
-    const hit = await matchWithFallback(cache, req, isNavigation);
+    const hit = await matchWithFallback(cache, cacheKey, isNavigation);
     if (hit) return hit;
     throw err;
   }
@@ -116,7 +118,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Strictly lazy WASM binary/glue (cached on first RAW decode, never pre-cached)
+  // Strictly lazy WASM binary/glue (cached on first RAW decode, never pre-cached; decoupled from APP_VERSION)
   if (url.pathname.startsWith("/wasm/")) {
     event.respondWith(cacheFirstExact(req, WASM_CACHE));
     return;
@@ -128,7 +130,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Immutable self-hosted fonts & versioned app shell (?v=0.2.1): exact cache hit avoids skew on future ?v= deploys
+  // Immutable self-hosted fonts & versioned app shell (?v=0.3.4): exact cache hit avoids skew on future ?v= deploys
   const isImmutableFont = url.pathname.startsWith("/assets/fonts/");
   const isVersionedShell =
     url.search === `?v=${APP_VERSION}` &&

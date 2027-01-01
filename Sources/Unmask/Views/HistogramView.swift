@@ -46,26 +46,31 @@ public struct HistogramView: View {
                 let bR = stats.baseR.isFinite ? stats.baseR : 1.0
                 let bG = stats.baseG.isFinite ? stats.baseG : 0.91
                 let bB = stats.baseB.isFinite ? stats.baseB : 0.50
-                Circle()
-                    .fill(
-                        Color(
-                            red: Double(RollAnalyzer.linToSrgb(bR)),
-                            green: Double(RollAnalyzer.linToSrgb(bG)),
-                            blue: Double(RollAnalyzer.linToSrgb(bB))
-                        )
-                    )
-                    .frame(width: 10, height: 10)
-                    .overlay(
-                        Circle().stroke(
-                            hasCustomBase ? Color.orange : Color.white.opacity(0.4),
-                            lineWidth: hasCustomBase ? 1.5 : 0.5
-                        )
-                    )
+                let baseTooltip = String(format: "Film base linear RGB: base(%.2f, %.2f, %.2f)", bR, bG, bB)
 
-                Text(String(format: "base(%.2f, %.2f, %.2f)", bR, bG, bB))
-                    .font(.system(size: 10, weight: .regular, design: .monospaced))
-                    .foregroundColor(hasCustomBase ? .orange : .secondary)
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(
+                            Color(
+                                red: Double(RollAnalyzer.linToSrgb(bR)),
+                                green: Double(RollAnalyzer.linToSrgb(bG)),
+                                blue: Double(RollAnalyzer.linToSrgb(bB))
+                            )
+                        )
+                        .frame(width: 10, height: 10)
+                        .overlay(
+                            Circle().stroke(
+                                hasCustomBase ? Color.orange : Color.white.opacity(0.4),
+                                lineWidth: hasCustomBase ? 1.5 : 0.5
+                            )
+                        )
+
+                    Text("Film Base")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(hasCustomBase ? .orange : .secondary)
+                        .lineLimit(1)
+                }
+                .help(baseTooltip)
 
                 Spacer()
 
@@ -77,6 +82,7 @@ public struct HistogramView: View {
                         .background(Color.orange.opacity(0.2))
                         .foregroundColor(.orange)
                         .cornerRadius(3)
+                        .help(baseTooltip)
                 } else if stats.rollBalanced {
                     Text("Roll Balance")
                         .font(.system(size: 9, weight: .semibold))
@@ -85,10 +91,30 @@ public struct HistogramView: View {
                         .background(Color.blue.opacity(0.22))
                         .foregroundColor(.blue)
                         .cornerRadius(3)
+                        .help("Shared roll-wide colour balance active")
+                } else if RollAnalyzer.isNeutralSilverBW(stats) {
+                    Text("Silver B&W")
+                        .font(.system(size: 9, weight: .semibold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.white.opacity(0.12))
+                        .foregroundColor(.primary.opacity(0.85))
+                        .cornerRadius(3)
+                        .help("Neutral silver black-and-white negative detected")
+                } else if stats.redUnclippedRatio < 0.95 {
+                    Text("Clipped-Red 8-bit")
+                        .font(.system(size: 9, weight: .semibold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.yellow.opacity(0.18))
+                        .foregroundColor(.yellow)
+                        .cornerRadius(3)
+                        .help("Red channel clipped in 8-bit scan · highlight reconstruction active")
                 } else {
                     Text("Auto Frame")
                         .font(.system(size: 9, weight: .medium))
                         .foregroundColor(.secondary)
+                        .help(baseTooltip)
                 }
             }
         }

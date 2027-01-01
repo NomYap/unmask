@@ -1,0 +1,27 @@
+name: Unmask Web Parity & Encoder CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  parity-tests:
+    name: Node 22 Parity, Encoder & Lockstep Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Syntax-check Web Studio JavaScript
+        run: |
+          for f in website/*.js; do
+            node --check "$f"
+          done
+
+      - name: Run tolerance-based parity, encoder & version lockstep tests
+        run: node --test tests/parity-test.mjs

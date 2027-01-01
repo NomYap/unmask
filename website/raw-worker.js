@@ -44,17 +44,36 @@ async function ensureModule(id) {
       }
       const wasmBytes = await resp.arrayBuffer();
       wasmAborted = false;
-      const instance = await initializeLibRawWasm({
-        onAbort() {
-          wasmAborted = true;
-        },
-        instantiateWasm(imports, receiveInstance) {
-          WebAssembly.instantiate(wasmBytes, imports).then(
-            (res) => receiveInstance(res.instance, res.module),
-            (err) => { throw err; }
-          );
-          return {};
-        },
+      const instance = await new Promise((resolve, reject) => {
+        let settled = false;
+        const fail = (err) => {
+          if (settled) return;
+          settled = true;
+          reject(err instanceof Error ? err : new Error(String(err)));
+        };
+        initializeLibRawWasm({
+          onAbort(what) {
+            wasmAborted = true;
+            fail(new WebAssembly.RuntimeError(`Aborted(${what})`));
+          },
+          instantiateWasm(imports, receiveInstance) {
+            WebAssembly.instantiate(wasmBytes, imports).then(
+              (res) => {
+                try {
+                  receiveInstance(res.instance, res.module);
+                } catch (err) {
+                  fail(err);
+                }
+              },
+              (err) => fail(err)
+            );
+            return {};
+          },
+        }).then((inst) => {
+          if (settled) return;
+          settled = true;
+          resolve(inst);
+        }, fail);
       });
       mod = instance;
       lr = mod._libraw_init(0);
@@ -285,11 +304,17 @@ function decodeRawBuffer(arrayBuffer, options, id) {
 function isFatalWasmError(err) {
   if (wasmAborted) return true;
   if (!err) return false;
-  if (typeof WebAssembly !== "undefined" && err instanceof WebAssembly.RuntimeError) return true;
+  if (typeof WebAssembly !== "undefined") {
+    if (err instanceof WebAssembly.RuntimeError ||
+        err instanceof WebAssembly.CompileError ||
+        err instanceof WebAssembly.LinkError) {
+      return true;
+    }
+  }
   const name = String(err.name || "");
   const msg = String(err.message || err);
-  if (name === "RuntimeError" || name === "ExitStatus") return true;
-  return /\bAborted\b|RuntimeError|unreachable|memory access out of bounds|table index is out of bounds|divide by zero/i.test(msg);
+  if (name === "RuntimeError" || name === "CompileError" || name === "LinkError" || name === "ExitStatus") return true;
+  return /\bAborted\b|RuntimeError|CompileError|LinkError|unreachable|memory access out of bounds|table index is out of bounds|divide by zero/i.test(msg);
 }
 
 self.onmessage = async (event) => {

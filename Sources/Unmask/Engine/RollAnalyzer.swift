@@ -3,7 +3,7 @@ import simd
 
 public enum RollAnalyzer {
 
-    /// RawTherapee Film Negative default exponents in Rec.2020 working space (G = 1.5, R = 1.5*1.36, B = 1.5*0.86)
+    /// Default film negative power-law exponents in linear Rec.2020 working space (G = 1.50, R = 1.50*1.36, B = 1.50*0.86)
     public static let defaultExpR: Float = 2.04
     public static let defaultExpG: Float = 1.50
     public static let defaultExpB: Float = 1.29
@@ -56,7 +56,7 @@ public enum RollAnalyzer {
     }
 
     /// Analyzes a negative scan in extended linear light:
-    /// 1. Computes central-60% per-channel Rec.2020 medians (matching RawTherapee's auto Film Negative RefInput),
+    /// 1. Computes central-60% per-channel linear Rec.2020 transmittance medians,
     ///    excluding dead-black film holders and neutral white backlight holes if they intrude into the centre.
     /// 2. Detects the unexposed film base (rebate) across the full scan (including the border strip) while
     ///    filtering out black film holders and light-table sprocket holes.
@@ -74,7 +74,7 @@ public enum RollAnalyzer {
 
         let step = max(1, min(width, height) / 240)
 
-        // --- Pass 1: Central 60% Rec.2020 medians (RawTherapee Film Negative RefInput) ---
+        // --- Pass 1: Central 60% linear Rec.2020 transmittance medians ---
         let mx0 = min(width - 1, Int(Double(width) * 0.20))
         let mx1 = min(width, max(mx0 + 1, Int(Double(width) * 0.80)))
         let my0 = min(height - 1, Int(Double(height) * 0.20))
@@ -362,16 +362,6 @@ public enum RollAnalyzer {
         stats.expR = min(stats.spanG / stats.spanR, 16.0)
         stats.expG = 1.0
         stats.expB = stats.spanG / stats.spanB
-
-        let black: Float = powf(2.0, -9.0)
-        var rtSamples: [Float] = []
-        rtSamples.reserveCapacity(dG.count * 3)
-        for i in 0..<dG.count {
-            rtSamples.append(black * expf(dR[i] * stats.expR))
-            rtSamples.append(black * expf(dG[i] * stats.expG))
-            rtSamples.append(black * expf(dB[i] * stats.expB))
-        }
-        stats.rtNorm995 = max(percentile(rtSamples, 99.5), 1e-5)
 
         return stats
     }

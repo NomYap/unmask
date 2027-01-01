@@ -29,9 +29,36 @@ extension FilmEditRecipe {
                 && abs(customFilmBaseG - other.customFilmBaseG) < 1e-5
                 && abs(customFilmBaseB - other.customFilmBaseB) < 1e-5
         }
+        let fittedEqual: Bool
+        if hasFittedReference != other.hasFittedReference {
+            fittedEqual = false
+        } else if !hasFittedReference {
+            fittedEqual = true
+        } else {
+            fittedEqual = abs(fittedExpR - other.fittedExpR) < 1e-4
+                && abs(fittedExpG - other.fittedExpG) < 1e-4
+                && abs(fittedExpB - other.fittedExpB) < 1e-4
+                && abs(fittedLevelR - other.fittedLevelR) < 1e-5
+                && abs(fittedLevelG - other.fittedLevelG) < 1e-5
+                && abs(fittedLevelB - other.fittedLevelB) < 1e-5
+        }
+        let cropEqual: Bool
+        switch (crop?.normalized(), other.crop?.normalized()) {
+        case (nil, nil):
+            cropEqual = true
+        case let (a?, b?):
+            cropEqual = abs(a.x - b.x) <= 1e-4
+                && abs(a.y - b.y) <= 1e-4
+                && abs(a.w - b.w) <= 1e-4
+                && abs(a.h - b.h) <= 1e-4
+        default:
+            cropEqual = false
+        }
         return isConverted == other.isConverted
             && conversionModel == other.conversionModel
             && baseEqual
+            && fittedEqual
+            && cropEqual
             && abs(refExponent - other.refExponent) < 1e-4
             && abs(exposure - other.exposure) < 1e-4
             && abs(contrast - other.contrast) < 1e-4
@@ -180,6 +207,29 @@ public final class FilmItem: Identifiable, ObservableObject {
         )
     }
 
+    /// Lightweight immutable snapshot for filmstrip thumbnail rendering.
+    /// Omits `fullPixelsRGBA` (~70 MB/frame) since thumbnails render strictly from `analysisPixelsRGBA`.
+    public func thumbnailSnapshot(recipe overrideRecipe: FilmEditRecipe? = nil) -> FilmItem {
+        FilmItem(
+            id: id,
+            sourceURL: sourceURL,
+            title: title,
+            isSyntheticSample: isSyntheticSample,
+            fileFormatBadge: fileFormatBadge,
+            dimensionsDescription: dimensionsDescription,
+            nativeWidth: nativeWidth,
+            nativeHeight: nativeHeight,
+            fullWidth: fullWidth,
+            fullHeight: fullHeight,
+            fullPixelsRGBA: [],
+            analysisWidth: analysisWidth,
+            analysisHeight: analysisHeight,
+            analysisPixelsRGBA: analysisPixelsRGBA,
+            frameStats: frameStats,
+            recipe: overrideRecipe ?? recipe
+        )
+    }
+
     /// Lightweight immutable snapshot for full-resolution export.
     /// File-backed frames omit `fullPixelsRGBA` / `analysisPixelsRGBA` (saving ~70 MB/frame) because
     /// `MetalFilmProcessor.exportProcessedImage` decodes directly from `sourceURL`.
@@ -217,16 +267,6 @@ public final class FilmItem: Identifiable, ObservableObject {
             .appendingPathComponent("Recipes", isDirectory: true)
     }
 
-    /// Legacy `~/Library/Application Support/Positiv/Recipes/` — READ-ONLY fallback for pre-rename edits.
-    public static var legacyPositivRecipeDirectory: URL? {
-        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        return appSupport
-            .appendingPathComponent("Positiv", isDirectory: true)
-            .appendingPathComponent("Recipes", isDirectory: true)
-    }
-
     private func recipeFilename() -> String? {
         guard let sourceURL = sourceURL, !isSyntheticSample else { return nil }
         let canonical = sourceURL.standardizedFileURL.resolvingSymlinksInPath().path
@@ -241,18 +281,6 @@ public final class FilmItem: Identifiable, ObservableObject {
     public var recipeStorageURL: URL? {
         guard let dir = Self.recipeStorageDirectory, let filename = recipeFilename() else { return nil }
         return dir.appendingPathComponent(filename, isDirectory: false)
-    }
-
-    /// Legacy recipe location from the former Positiv app name — READ-ONLY fallback; never written to.
-    public var legacyPositivRecipeURL: URL? {
-        guard let dir = Self.legacyPositivRecipeDirectory, let filename = recipeFilename() else { return nil }
-        return dir.appendingPathComponent(filename, isDirectory: false)
-    }
-
-    /// Legacy `.positiv.json` sidecar next to the RAW file — READ-ONLY for migrating older edits; never written to.
-    public var legacySidecarURL: URL? {
-        guard let sourceURL = sourceURL, !isSyntheticSample else { return nil }
-        return sourceURL.deletingPathExtension().appendingPathExtension("positiv.json")
     }
 
     /// Alias to `recipeStorageURL` (stored in Application Support, never alongside scans).
@@ -307,15 +335,13 @@ public final class FilmItem: Identifiable, ObservableObject {
         Self.applyRecipeStorageAction(action)
     }
 
-    /// Loads saved edits from `Unmask/Recipes/` first, then falls back read-only to legacy `Positiv/Recipes/` and `.positiv.json`.
+    /// Loads saved edits from `~/Library/Application Support/Unmask/Recipes/`.
     public func loadSidecarIfAvailable() {
-        let candidates = [recipeStorageURL, legacyPositivRecipeURL, legacySidecarURL].compactMap { $0 }
-        for url in candidates {
-            if let data = try? Data(contentsOf: url),
-               let savedRecipe = try? JSONDecoder().decode(FilmEditRecipe.self, from: data) {
-                self.recipe = savedRecipe
-                return
-            }
+        guard let url = recipeStorageURL,
+              let data = try? Data(contentsOf: url),
+              let savedRecipe = try? JSONDecoder().decode(FilmEditRecipe.self, from: data) else {
+            return
         }
+        self.recipe = savedRecipe
     }
 }

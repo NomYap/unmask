@@ -9,7 +9,9 @@ RESOURCES_DIR="${CONTENTS_DIR}/Resources"
 
 echo "Building ${APP_NAME} (Apple Silicon Native + Metal GPU Engine)..."
 
-rm -rf "Positiv.app"
+SWIFT_MODULE_CACHE="$(mktemp -d /tmp/unmask-swift-cache.XXXXXX)"
+trap 'rm -rf "${SWIFT_MODULE_CACHE}"' EXIT
+
 rm -rf "${RESOURCES_DIR}"
 mkdir -p "${MACOS_DIR}"
 mkdir -p "${RESOURCES_DIR}"
@@ -19,7 +21,7 @@ if [ -f "AppIcon.icns" ]; then
 fi
 
 swiftc \
-  -module-cache-path /tmp/swift-module-cache \
+  -module-cache-path "${SWIFT_MODULE_CACHE}" \
   -parse-as-library \
   -target arm64-apple-macosx14.0 \
   -O \
@@ -38,15 +40,15 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
     <key>CFBundleName</key>
     <string>${APP_NAME}</string>
     <key>CFBundleDisplayName</key>
-    <string>Unmask — Film Negative Converter</string>
+    <string>Unmask · Film Negative Converter</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.3.0</string>
+    <string>0.3.4</string>
     <key>CFBundleVersion</key>
-    <string>3</string>
+    <string>8</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
@@ -79,6 +81,9 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+
+# Ad-hoc sign the app bundle so macOS integrity checks pass cleanly
+codesign --force --deep --sign - "${APP_BUNDLE}"
 
 # Register with Launch Services so Finder offers Unmask under "Open With" (harmless if unavailable)
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
