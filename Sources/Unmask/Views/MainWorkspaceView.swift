@@ -114,12 +114,26 @@ public struct MainWorkspaceView: View {
                 }
 
                 HStack(spacing: 3) {
-                    let cropHighlighted = viewModel.isCropping || viewModel.selectedItem?.recipe.crop != nil
+                    let straightenDeg = viewModel.selectedItem?.recipe.straightenDegrees ?? 0.0
+                    let hasStraighten = abs(straightenDeg) > 0.05
+                    let cropHighlighted = viewModel.isCropping || viewModel.selectedItem?.recipe.crop != nil || hasStraighten
                     Button(action: { viewModel.toggleCropMode() }) {
-                        Image(systemName: "crop")
+                        if !viewModel.isCropping && hasStraighten {
+                            HStack(spacing: 4) {
+                                Image(systemName: "crop")
+                                Text(String(format: "%+.1f°", straightenDeg))
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .monospacedDigit()
+                            }
+                        } else {
+                            Image(systemName: "crop")
+                        }
                     }
-                    .buttonStyle(DarkroomButtonStyle(role: cropHighlighted ? .amberActive : .neutral, iconOnly: true))
-                    .help("Crop frame (C)")
+                    .buttonStyle(DarkroomButtonStyle(
+                        role: cropHighlighted ? .amberActive : .neutral,
+                        iconOnly: !(!viewModel.isCropping && hasStraighten)
+                    ))
+                    .help("Crop & straighten frame (C)")
 
                     Button(action: { viewModel.flipSelectedHorizontal() }) {
                         Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
@@ -197,7 +211,42 @@ public struct MainWorkspaceView: View {
                         viewModel.setCropAspect(aspect)
                     }
                     .buttonStyle(DarkroomButtonStyle(role: active ? .amberActive : .neutral, compact: true))
+                    .help(aspect == .free ? "Freeform crop" : "Lock \(aspect.label) aspect ratio (matches frame orientation)")
                 }
+            }
+
+            Divider().frame(height: 16)
+
+            HStack(spacing: 6) {
+                Text("STRAIGHTEN")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .tracking(0.6)
+                    .foregroundColor(.secondary)
+
+                Slider(
+                    value: Binding(
+                        get: { viewModel.draftStraighten },
+                        set: { viewModel.setDraftStraighten($0) }
+                    ),
+                    in: -10.0...10.0,
+                    step: 0.1,
+                    onEditingChanged: { editing in
+                        viewModel.isAdjustingStraighten = editing
+                    }
+                )
+                .controlSize(.small)
+                .frame(width: 112)
+                .help("Fine tilt straightening (-10.0° to +10.0°)")
+
+                let tilted = abs(viewModel.draftStraighten) > 0.05
+                Button(action: { viewModel.resetDraftStraighten() }) {
+                    Text(tilted ? String(format: "%+.1f°", viewModel.draftStraighten) : "0.0°")
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .frame(minWidth: 42)
+                }
+                .buttonStyle(DarkroomButtonStyle(role: tilted ? .amberActive : .neutral, compact: true))
+                .help("Reset tilt to 0.0°")
             }
 
             Spacer(minLength: 8)
@@ -508,23 +557,24 @@ public struct MainWorkspaceView: View {
                         }
                 )
 
-            // Crisp border + rule-of-thirds grid
+            // Crisp border + fine 8x8 levelling grid while straightening (rule-of-thirds otherwise)
             Path { path in
                 path.addRect(rect)
-                let v1 = rect.minX + rect.width / 3.0
-                let v2 = rect.minX + rect.width * 2.0 / 3.0
-                let h1 = rect.minY + rect.height / 3.0
-                let h2 = rect.minY + rect.height * 2.0 / 3.0
-                path.move(to: CGPoint(x: v1, y: rect.minY))
-                path.addLine(to: CGPoint(x: v1, y: rect.maxY))
-                path.move(to: CGPoint(x: v2, y: rect.minY))
-                path.addLine(to: CGPoint(x: v2, y: rect.maxY))
-                path.move(to: CGPoint(x: rect.minX, y: h1))
-                path.addLine(to: CGPoint(x: rect.maxX, y: h1))
-                path.move(to: CGPoint(x: rect.minX, y: h2))
-                path.addLine(to: CGPoint(x: rect.maxX, y: h2))
+                let divisions = viewModel.isAdjustingStraighten ? 8 : 3
+                for i in 1..<divisions {
+                    let frac = CGFloat(i) / CGFloat(divisions)
+                    let vx = rect.minX + rect.width * frac
+                    let hy = rect.minY + rect.height * frac
+                    path.move(to: CGPoint(x: vx, y: rect.minY))
+                    path.addLine(to: CGPoint(x: vx, y: rect.maxY))
+                    path.move(to: CGPoint(x: rect.minX, y: hy))
+                    path.addLine(to: CGPoint(x: rect.maxX, y: hy))
+                }
             }
-            .stroke(Color.white.opacity(0.45), lineWidth: 0.75)
+            .stroke(
+                viewModel.isAdjustingStraighten ? DarkroomTheme.amber.opacity(0.42) : Color.white.opacity(0.45),
+                lineWidth: viewModel.isAdjustingStraighten ? 0.65 : 0.75
+            )
             .allowsHitTesting(false)
 
             Path { path in
@@ -1010,6 +1060,57 @@ public struct MainWorkspaceView: View {
                         Spacer()
                         Button("Clear") { viewModel.clearFittedReference() }
                             .buttonStyle(DarkroomButtonStyle(role: .neutral, compact: true))
+                    }
+                }
+
+                if item.isTIFFSource {
+                    Divider()
+
+                    HStack(spacing: 6) {
+                        Toggle(isOn: Binding(
+                            get: {
+                                guard !item.hasAutoLinearizedICC else { return false }
+                                return viewModel.items.first(where: { $0.id == itemID })?.recipe.linearInput ?? false
+                            },
+                            set: { val in
+                                guard viewModel.selectedItem?.id == itemID, !item.hasAutoLinearizedICC else { return }
+                                viewModel.setLinearInput(val, for: itemID)
+                            }
+                        )) {
+                            Text("Linear input (γ 1.0)")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .tint(DarkroomTheme.amber)
+                        .disabled(item.hasAutoLinearizedICC)
+                        .help(item.hasAutoLinearizedICC
+                              ? "This TIFF embeds a linear ICC profile that macOS ColorSync already converted accurately."
+                              : "For untagged gamma-1.0 raw scanner TIFFs (such as VueScan Raw file output) to prevent double linearization.")
+
+                        Spacer(minLength: 4)
+
+                        if item.hasAutoLinearizedICC {
+                            Text("Auto-detected linear ICC")
+                                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                                .foregroundColor(DarkroomTheme.teal)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(
+                                    RoundedRectangle(cornerRadius: DarkroomTheme.radiusBadge)
+                                        .fill(DarkroomTheme.tealSoft)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: DarkroomTheme.radiusBadge)
+                                        .stroke(DarkroomTheme.tealBorder, lineWidth: 1)
+                                )
+                                .lineLimit(1)
+                                .help("Linear ICC profile converted automatically via macOS ColorSync.")
+                        } else if item.recipe.linearInput {
+                            Text("GAMMA 1.0")
+                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .foregroundColor(DarkroomTheme.amber)
+                        }
                     }
                 }
 

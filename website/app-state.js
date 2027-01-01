@@ -1,4 +1,4 @@
-/* Unmask v0.3.6 Web Studio · State, Constants, Recipe/Crop Math, Undo/Redo & Theme
+/* Unmask v0.3.7 Web Studio · State, Constants, Recipe/Crop Math, Undo/Redo & Theme
    100% client-side local darkroom. Zero uploads, zero bundler. */
 
 (function () {
@@ -14,8 +14,8 @@
   S.R = R;
   S.E = E;
 
-  const APP_VERSION = "0.3.6";
-  const SAMPLE_URL = "./assets/sample-barbican.jpg?v=0.3.6";
+  const APP_VERSION = "0.3.7";
+  const SAMPLE_URL = "./assets/sample-barbican.jpg?v=0.3.7";
   const SAMPLE_TITLE = "Barbican_Conservatory";
   const SAMPLE_FILENAME = "Barbican_Conservatory.jpg";
   const PREVIEW_MAX_DIM = 1800;
@@ -177,6 +177,8 @@
     cropDraft: null,
     cropAspect: "free",
     cropDrag: null,
+    straightenDraft: 0,
+    isAdjustingStraighten: false,
     exportFormat: "jpeg",
     exportQuality: 98,
     exportScale: 100,
@@ -238,6 +240,7 @@
       btnRotateCCW: $("btnRotateCCW"),
       btnRotate: $("btnRotate"),
       btnCrop: $("btnCrop"),
+      cropAngleBadge: $("cropAngleBadge"),
       btnPickBase: $("btnPickBase"),
       btnPickNeutral: $("btnPickNeutral"),
       btnZoom: $("btnZoom"),
@@ -248,16 +251,23 @@
       btnDismissRollTip: $("btnDismissRollTip"),
 
       cropBar: $("cropBar"),
+      slStraighten: $("slStraighten"),
+      btnStraightenVal: $("btnStraightenVal"),
       btnCropApply: $("btnCropApply"),
       btnCropApplyRoll: $("btnCropApplyRoll"),
       btnCropReset: $("btnCropReset"),
       btnCropCancel: $("btnCropCancel"),
       cropOverlay: $("cropOverlay"),
       cropBox: $("cropBox"),
+      cropLevelGrid: $("cropLevelGrid"),
       cropMaskTop: $("cropMaskTop"),
       cropMaskBottom: $("cropMaskBottom"),
       cropMaskLeft: $("cropMaskLeft"),
       cropMaskRight: $("cropMaskRight"),
+
+      linearInputRow: $("linearInputRow"),
+      chkLinearInput: $("chkLinearInput"),
+      linearAutoBadge: $("linearAutoBadge"),
 
       rollBar: $("rollBar"),
       btnRollAnalysis: $("btnRollAnalysis"),
@@ -358,6 +368,9 @@
   function cloneRecipe(recipe) {
     const copy = Object.assign({}, recipe);
     copy.crop = cloneCrop(recipe ? recipe.crop : null);
+    const deg = Number(copy.straightenDegrees);
+    copy.straightenDegrees = Number.isFinite(deg) ? Math.min(Math.max(deg, -10), 10) : 0;
+    copy.linearInput = Boolean(copy.linearInput);
     return copy;
   }
 
@@ -448,6 +461,12 @@
     }
     const name = typeof fileOrName === "string" ? fileOrName : (fileOrName && fileOrName.name) || "";
     return FALLBACK_RAW_EXTENSIONS.has(getFileExtension(name));
+  }
+
+  function isTiffFileName(fileOrName) {
+    const name = typeof fileOrName === "string" ? fileOrName : (fileOrName && fileOrName.name) || "";
+    const ext = getFileExtension(name);
+    return ext === "tif" || ext === "tiff";
   }
 
   function isSupportedFile(file) {
@@ -619,25 +638,39 @@
   // ---------- Roll Analysis, Memory Budget & Live Export Estimates ----------
   function recomputeFrameStatsForRecipe(frame) {
     if (!frame) return;
+    const linearInput = Boolean(frame.recipe.linearInput);
+    const opts = { linearInput };
     if (!frame.recipe.hasCustomFilmBase) {
-      frame.statsDirty = false;
-      if (frame.autoFrameStats) {
+      if (frame.autoFrameStats && frame.autoStatsLinearInput === linearInput) {
         frame.frameStats = frame.autoFrameStats;
-      } else if (frame.previewPixels && frame.previewWidth > 0 && frame.previewHeight > 0) {
-        frame.frameStats = C.analyzeFrame(frame.previewPixels, frame.previewWidth, frame.previewHeight);
+        frame.statsDirty = false;
+        return;
+      }
+      if (frame.previewPixels && frame.previewWidth > 0 && frame.previewHeight > 0) {
+        frame.frameStats = C.analyzeFrame(frame.previewPixels, frame.previewWidth, frame.previewHeight, opts);
         frame.autoFrameStats = frame.frameStats;
+        frame.autoStatsLinearInput = linearInput;
+        frame.statsDirty = false;
+      } else {
+        if (frame.thumbPixels && frame.thumbWidth > 0 && frame.thumbHeight > 0) {
+          frame.frameStats = C.analyzeFrame(frame.thumbPixels, frame.thumbWidth, frame.thumbHeight, opts);
+        }
+        frame.statsDirty = true;
       }
       return;
     }
+    opts.customBase = [
+      frame.recipe.customFilmBaseR,
+      frame.recipe.customFilmBaseG,
+      frame.recipe.customFilmBaseB,
+    ];
     if (frame.previewPixels && frame.previewWidth > 0 && frame.previewHeight > 0) {
-      const customBase = [
-        frame.recipe.customFilmBaseR,
-        frame.recipe.customFilmBaseG,
-        frame.recipe.customFilmBaseB,
-      ];
-      frame.frameStats = C.analyzeFrame(frame.previewPixels, frame.previewWidth, frame.previewHeight, { customBase });
+      frame.frameStats = C.analyzeFrame(frame.previewPixels, frame.previewWidth, frame.previewHeight, opts);
       frame.statsDirty = false;
     } else {
+      if (frame.thumbPixels && frame.thumbWidth > 0 && frame.thumbHeight > 0) {
+        frame.frameStats = C.analyzeFrame(frame.thumbPixels, frame.thumbWidth, frame.thumbHeight, opts);
+      }
       frame.statsDirty = true;
     }
   }
@@ -828,6 +861,8 @@
       state.isCropping = false;
       state.cropDraft = null;
       state.cropDrag = null;
+      state.straightenDraft = 0;
+      state.isAdjustingStraighten = false;
     }
 
     for (let i = 0; i < entry.changes.length; i++) {
@@ -838,13 +873,15 @@
       const prevR = frame.recipe.customFilmBaseR;
       const prevG = frame.recipe.customFilmBaseG;
       const prevB = frame.recipe.customFilmBaseB;
+      const prevLinear = Boolean(frame.recipe.linearInput);
       frame.recipe = cloneRecipe(isRedo ? ch.after : ch.before);
       const baseChanged =
         frame.recipe.hasCustomFilmBase !== prevBase ||
         Math.abs(frame.recipe.customFilmBaseR - prevR) > 1e-5 ||
         Math.abs(frame.recipe.customFilmBaseG - prevG) > 1e-5 ||
         Math.abs(frame.recipe.customFilmBaseB - prevB) > 1e-5;
-      if (baseChanged) {
+      const linearChanged = Boolean(frame.recipe.linearInput) !== prevLinear;
+      if (baseChanged || linearChanged) {
         recomputeFrameStatsForRecipe(frame);
       }
       if (state.frames.length >= 2) S.renderThumbnailForFrame(frame);
@@ -949,6 +986,7 @@
     formatFileSize,
     getFileExtension,
     isRawFileName,
+    isTiffFileName,
     isSupportedFile,
     getFrameFormatTag,
     sanitizeFilenamePart,

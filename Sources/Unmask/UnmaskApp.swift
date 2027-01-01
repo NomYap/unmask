@@ -492,6 +492,188 @@ public struct UnmaskApp: App {
             exit(1)
         }
 
+        // Verify orientation-aware crop aspect ratios (landscape vs portrait, including 120 4:3 and 6:7)
+        guard FilmRollViewModel.resolvedAspectRatio(.free, displayWidth: 6000, displayHeight: 4000) == nil,
+              abs((FilmRollViewModel.resolvedAspectRatio(.threeTwo, displayWidth: 6000, displayHeight: 4000) ?? 0) - 1.5) < 1e-9,
+              abs((FilmRollViewModel.resolvedAspectRatio(.threeTwo, displayWidth: 4000, displayHeight: 6000) ?? 0) - (2.0 / 3.0)) < 1e-9,
+              abs((FilmRollViewModel.resolvedAspectRatio(.fourThree, displayWidth: 6000, displayHeight: 4000) ?? 0) - (4.0 / 3.0)) < 1e-9,
+              abs((FilmRollViewModel.resolvedAspectRatio(.fourThree, displayWidth: 4000, displayHeight: 6000) ?? 0) - 0.75) < 1e-9,
+              abs((FilmRollViewModel.resolvedAspectRatio(.sixSeven, displayWidth: 6000, displayHeight: 4000) ?? 0) - (7.0 / 6.0)) < 1e-9,
+              abs((FilmRollViewModel.resolvedAspectRatio(.sixSeven, displayWidth: 4000, displayHeight: 6000) ?? 0) - (6.0 / 7.0)) < 1e-9,
+              abs((FilmRollViewModel.resolvedAspectRatio(.oneOne, displayWidth: 4000, displayHeight: 6000) ?? 0) - 1.0) < 1e-9,
+              abs((FilmRollViewModel.resolvedAspectRatio(.fourFive, displayWidth: 6000, displayHeight: 4000) ?? 0) - 1.25) < 1e-9,
+              abs((FilmRollViewModel.resolvedAspectRatio(.fourFive, displayWidth: 4000, displayHeight: 6000) ?? 0) - 0.8) < 1e-9 else {
+            print("SELF-TEST FAILED: orientation-aware CropAspect ratio check failed")
+            exit(1)
+        }
+
+        // Verify exportSnapshot and exportProcessedImage always force isConverted = true (never silently export orange negative)
+        var negRecipe = croppedRecipe
+        negRecipe.isConverted = false
+        let negItem = testItem.renderSnapshot(recipe: negRecipe)
+        guard negItem.exportSnapshot().recipe.isConverted == true else {
+            print("SELF-TEST FAILED: exportSnapshot() did not force isConverted = true")
+            exit(1)
+        }
+
+        // Verify Fine Tilt Straightening (+3.7 and -7.2 deg) GPU vs CPU parity (<= 1/65535), zero black corners, and 0 deg identity
+        let scalePos = MetalFilmProcessor.computeStraightenInscribeScale(dispW: w, dispH: h, straightenDegrees: 3.7)
+        let scaleNeg = MetalFilmProcessor.computeStraightenInscribeScale(dispW: w, dispH: h, straightenDegrees: -3.7)
+        guard abs(scalePos - scaleNeg) < 1e-12,
+              scalePos > 1.05,
+              MetalFilmProcessor.computeStraightenInscribeScale(dispW: w, dispH: h, straightenDegrees: 0.0) == 1.0 else {
+            print("SELF-TEST FAILED: computeStraightenInscribeScale symmetry/identity check failed")
+            exit(1)
+        }
+        var straightenZeroRecipe = FilmEditRecipe()
+        straightenZeroRecipe.straightenDegrees = 0.0
+        let uZero = MetalFilmProcessor.shared.buildUniforms(recipe: straightenZeroRecipe, stats: stats)
+        let uBase = MetalFilmProcessor.shared.buildUniforms(recipe: FilmEditRecipe(), stats: stats)
+        guard let cgZero = MetalFilmProcessor.shared.renderBufferToCGImage(inputFloats: pixels, srcWidth: w, srcHeight: h, uniforms: uZero, forceCPU: false),
+              let cgBase = MetalFilmProcessor.shared.renderBufferToCGImage(inputFloats: pixels, srcWidth: w, srcHeight: h, uniforms: uBase, forceCPU: false),
+              let pxZero = extractU16Pixels(from: cgZero),
+              let pxBase = extractU16Pixels(from: cgBase),
+              pxZero == pxBase else {
+            print("SELF-TEST FAILED: straightenDegrees=0.0 is not bit-identical to default")
+            exit(1)
+        }
+        var maxStraightenDiff = 0
+        for deg in [3.7, -7.2] {
+            var sRecipe = FilmEditRecipe()
+            sRecipe.straightenDegrees = deg
+            sRecipe.rotationQuarterTurns = 1
+            sRecipe.flipHorizontal = true
+            let sUniforms = MetalFilmProcessor.shared.buildUniforms(recipe: sRecipe, stats: stats)
+            guard let sGPU = MetalFilmProcessor.shared.renderBufferToCGImage(inputFloats: pixels, srcWidth: w, srcHeight: h, uniforms: sUniforms, forceCPU: false),
+                  let sCPU = MetalFilmProcessor.shared.renderBufferToCGImage(inputFloats: pixels, srcWidth: w, srcHeight: h, uniforms: sUniforms, forceCPU: true),
+                  sGPU.width == h, sGPU.height == w,
+                  let gU16 = extractU16Pixels(from: sGPU),
+                  let cU16 = extractU16Pixels(from: sCPU) else {
+                print("SELF-TEST FAILED: straighten \(deg) render failed")
+                exit(1)
+            }
+            for i in 0..<gU16.count {
+                let d = abs(Int(gU16[i]) - Int(cU16[i]))
+                if d > maxStraightenDiff { maxStraightenDiff = d }
+            }
+            // Verify all 4 corners remain non-black (auto-inscribed scale prevents black corner triangles)
+            let cornerCoords = [(0, 0), (sGPU.width - 1, 0), (0, sGPU.height - 1), (sGPU.width - 1, sGPU.height - 1)]
+            for (cx, cy) in cornerCoords {
+                let idx = (cy * sGPU.width + cx) * 4
+                let luma = Int(gU16[idx]) + Int(gU16[idx + 1]) + Int(gU16[idx + 2])
+                guard luma > 1000 else {
+                    print("SELF-TEST FAILED: straighten \(deg) produced black corner at (\(cx),\(cy))")
+                    exit(1)
+                }
+            }
+            // Verify displayUVToSourceUV stays bounded and center maps cleanly to center
+            let centerMapped = FilmRollViewModel.displayUVToSourceUV(u: 0.5, v: 0.5, srcWidth: w, srcHeight: h, recipe: sRecipe)
+            guard abs(centerMapped.u - 0.5) < 1e-9, abs(centerMapped.v - 0.5) < 1e-9 else {
+                print("SELF-TEST FAILED: displayUVToSourceUV center check failed for straighten \(deg)")
+                exit(1)
+            }
+        }
+        guard maxStraightenDiff <= 1 else {
+            print("SELF-TEST FAILED: straighten GPU vs CPU max delta \(maxStraightenDiff) > 1")
+            exit(1)
+        }
+
+        // Verify flipHorizontal + straighten mirror parity: Flip(Straighten(+5.0)) == Straighten(-5.0)(Flip)
+        var sPos = FilmEditRecipe()
+        sPos.straightenDegrees = 5.0
+        var sFlipNeg = FilmEditRecipe()
+        sFlipNeg.flipHorizontal = true
+        sFlipNeg.straightenDegrees = -5.0
+        let uPos = MetalFilmProcessor.shared.buildUniforms(recipe: sPos, stats: stats)
+        let uFlipNeg = MetalFilmProcessor.shared.buildUniforms(recipe: sFlipNeg, stats: stats)
+        guard let cgPos = MetalFilmProcessor.shared.renderBufferToCGImage(inputFloats: pixels, srcWidth: w, srcHeight: h, uniforms: uPos, forceCPU: false),
+              let cgFlipNeg = MetalFilmProcessor.shared.renderBufferToCGImage(inputFloats: pixels, srcWidth: w, srcHeight: h, uniforms: uFlipNeg, forceCPU: false),
+              let pxPos = extractU16Pixels(from: cgPos),
+              let pxFlipNeg = extractU16Pixels(from: cgFlipNeg) else {
+            print("SELF-TEST FAILED: flip+straighten mirror parity render failed")
+            exit(1)
+        }
+        var maxMirrorDiff = 0
+        for y in 0..<h {
+            for x in 0..<w {
+                let a = (y * w + x) * 4
+                let b = (y * w + (w - 1 - x)) * 4
+                for c in 0..<3 {
+                    let d = abs(Int(pxPos[a + c]) - Int(pxFlipNeg[b + c]))
+                    if d > maxMirrorDiff { maxMirrorDiff = d }
+                }
+            }
+        }
+        guard maxMirrorDiff <= 1 else {
+            print("SELF-TEST FAILED: flip+straighten mirror delta \(maxMirrorDiff) > 1")
+            exit(1)
+        }
+
+        // Verify RAWDecoder.isLinearICCProfile against Apple linearSRGB, sRGB, LittleCMS 2-entry [0, 65535] curv, and garbage bytes
+        if let linSpace = CGColorSpace(name: CGColorSpace.linearSRGB),
+           let linICC = linSpace.copyICCData() as Data? {
+            guard RAWDecoder.isLinearICCProfile(linICC) else {
+                print("SELF-TEST FAILED: isLinearICCProfile did not detect Apple linearSRGB ICC")
+                exit(1)
+            }
+        }
+        if let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB),
+           let srgbICC = srgbSpace.copyICCData() as Data? {
+            guard !RAWDecoder.isLinearICCProfile(srgbICC) else {
+                print("SELF-TEST FAILED: isLinearICCProfile falsely flagged standard sRGB ICC as linear")
+                exit(1)
+            }
+        }
+        // Synthesize minimal ICC with 2-entry identity kTRC curv [0, 65535]
+        var twoEntryICC = Data(repeating: 0, count: 160)
+        twoEntryICC[131] = 1 // tagCount = 1
+        twoEntryICC.replaceSubrange(132..<136, with: Data("kTRC".utf8))
+        twoEntryICC[139] = 144 // offset = 144
+        twoEntryICC[143] = 16  // size = 16
+        twoEntryICC.replaceSubrange(144..<148, with: Data("curv".utf8))
+        twoEntryICC[155] = 2   // count = 2
+        twoEntryICC[156] = 0; twoEntryICC[157] = 0
+        twoEntryICC[158] = 0xFF; twoEntryICC[159] = 0xFF
+        guard RAWDecoder.isLinearICCProfile(twoEntryICC),
+              !RAWDecoder.isLinearICCProfile(Data([1, 2, 3, 4])) else {
+            print("SELF-TEST FAILED: isLinearICCProfile 2-entry curv / garbage check failed")
+            exit(1)
+        }
+
+        // Verify Linear (gamma 1.0) scanner TIFF input: distinct stats, Codable round-trip, and GPU vs CPU parity (<= 1/65535)
+        let statsLinear = RollAnalyzer.analyzeFrame(width: w, height: h, pixelsSRGBA: pixels, customBase: nil, linearInput: true)
+        guard abs(statsLinear.medianG - stats.medianG) > 0.05 else {
+            print("SELF-TEST FAILED: linearInput=true analyzeFrame stats did not differ from sRGB stats")
+            exit(1)
+        }
+        var linRecipe = FilmEditRecipe()
+        linRecipe.linearInput = true
+        linRecipe.straightenDegrees = -4.2
+        guard let encLin = try? JSONEncoder().encode(linRecipe),
+              let decLin = try? JSONDecoder().decode(FilmEditRecipe.self, from: encLin),
+              decLin.linearInput == true,
+              abs(decLin.straightenDegrees - (-4.2)) < 1e-9 else {
+            print("SELF-TEST FAILED: linearInput/straightenDegrees Codable round-trip failed")
+            exit(1)
+        }
+        let uLin = MetalFilmProcessor.shared.buildUniforms(recipe: linRecipe, stats: statsLinear)
+        guard let linGPU = MetalFilmProcessor.shared.renderBufferToCGImage(inputFloats: pixels, srcWidth: w, srcHeight: h, uniforms: uLin, forceCPU: false),
+              let linCPU = MetalFilmProcessor.shared.renderBufferToCGImage(inputFloats: pixels, srcWidth: w, srcHeight: h, uniforms: uLin, forceCPU: true),
+              let linGU16 = extractU16Pixels(from: linGPU),
+              let linCU16 = extractU16Pixels(from: linCPU) else {
+            print("SELF-TEST FAILED: linearInput GPU/CPU render failed")
+            exit(1)
+        }
+        var maxLinearDiff = 0
+        for i in 0..<linGU16.count {
+            let d = abs(Int(linGU16[i]) - Int(linCU16[i]))
+            if d > maxLinearDiff { maxLinearDiff = d }
+        }
+        guard maxLinearDiff <= 1 else {
+            print("SELF-TEST FAILED: linearInput GPU vs CPU max delta \(maxLinearDiff) > 1")
+            exit(1)
+        }
+
         // Verify About panel attributed credits contain all 4 clickable URLs
         let credits = Self.buildAboutCredits()
         var foundLinks = Set<String>()
@@ -521,10 +703,12 @@ public struct UnmaskApp: App {
         let testExportURL = URL(fileURLWithPath: "/tmp/unmask_selftest_output.tiff")
         let testJPEGURL = URL(fileURLWithPath: "/tmp/unmask_selftest_output.jpg")
         let testPNGURL = URL(fileURLWithPath: "/tmp/unmask_selftest_output.png")
+        let testNegGuardURL = URL(fileURLWithPath: "/tmp/unmask_selftest_output_negguard.png")
         let cleanupExports = {
             try? FileManager.default.removeItem(at: testExportURL)
             try? FileManager.default.removeItem(at: testJPEGURL)
             try? FileManager.default.removeItem(at: testPNGURL)
+            try? FileManager.default.removeItem(at: testNegGuardURL)
         }
         defer { cleanupExports() }
         do {
@@ -587,7 +771,22 @@ public struct UnmaskApp: App {
                     }
                 }
             }
-            print("SELF-TEST PASSED: Rendered \(Int(img.size.width))x\(Int(img.size.height)) via Metal GPU (GPU/CPU max delta \(maxDiff)/65535; cropped \(cropMaxDiff)/65535), verified CropRect, Flip+Rotate, Pick Base guard, Match Reference Codable, EXIF ASCII UserComment on-disk readback, histogram border trim, Roll Analysis & cropped 16-bit TIFF + PNG + JPEG export.")
+            try MetalFilmProcessor.shared.exportProcessedImage(
+                item: negItem,
+                activeStats: applied,
+                destinationURL: testNegGuardURL,
+                format: .png,
+                scaleFactor: 1.0,
+                extraProperties: extraProps
+            )
+            guard let posPngData = try? Data(contentsOf: testPNGURL),
+                  let guardPngData = try? Data(contentsOf: testNegGuardURL),
+                  posPngData == guardPngData else {
+                print("SELF-TEST FAILED: exportProcessedImage with isConverted=false did not match converted positive PNG")
+                cleanupExports()
+                exit(1)
+            }
+            print("SELF-TEST PASSED: Rendered \(Int(img.size.width))x\(Int(img.size.height)) via Metal GPU (GPU/CPU max delta \(maxDiff)/65535; cropped \(cropMaxDiff)/65535; straighten \(maxStraightenDiff)/65535; linearInput \(maxLinearDiff)/65535), verified CropRect, orientation-aware CropAspect, straighten auto-inscribe, linear TIFF input, isConverted export guard, Flip+Rotate, Pick Base guard, Match Reference Codable, EXIF ASCII UserComment on-disk readback, histogram border trim, Roll Analysis & cropped 16-bit TIFF + PNG + JPEG export.")
             if exitOnSuccess {
                 cleanupExports()
                 exit(0)

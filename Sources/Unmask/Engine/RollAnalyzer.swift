@@ -66,10 +66,19 @@ public enum RollAnalyzer {
         height: Int,
         pixelsSRGBA: [Float],
         borderBufferPercent: Double = 15.0,
-        customBase: SIMD3<Float>? = nil
+        customBase: SIMD3<Float>? = nil,
+        linearInput: Bool = false
     ) -> ChannelDensityStats {
         guard width >= 1, height >= 1, pixelsSRGBA.count >= width * height * 4 else {
             return ChannelDensityStats()
+        }
+
+        @inline(__always)
+        func toLin(_ c: Float) -> Float {
+            if linearInput {
+                return c.isFinite ? max(c, 0.0) : 0.0
+            }
+            return srgbToLin(c)
         }
 
         let step = max(1, min(width, height) / 240)
@@ -100,9 +109,9 @@ public enum RollAnalyzer {
         for y in stride(from: my0, to: my1, by: step) {
             for x in stride(from: mx0, to: mx1, by: step) {
                 let idx = (y * width + x) * 4
-                let r = srgbToLin(pixelsSRGBA[idx])
-                let g = srgbToLin(pixelsSRGBA[idx + 1])
-                let b = srgbToLin(pixelsSRGBA[idx + 2])
+                let r = toLin(pixelsSRGBA[idx])
+                let g = toLin(pixelsSRGBA[idx + 1])
+                let b = toLin(pixelsSRGBA[idx + 2])
                 rawR.append(r)
                 rawG.append(g)
                 rawB.append(b)
@@ -131,9 +140,9 @@ public enum RollAnalyzer {
             for x in stride(from: 0, to: width, by: bStep) {
                 if !isTopOrBot && x >= bxL && x < bxR { continue }
                 let idx = (y * width + x) * 4
-                let r = srgbToLin(pixelsSRGBA[idx])
-                let g = srgbToLin(pixelsSRGBA[idx + 1])
-                let b = srgbToLin(pixelsSRGBA[idx + 2])
+                let r = toLin(pixelsSRGBA[idx])
+                let g = toLin(pixelsSRGBA[idx + 1])
+                let b = toLin(pixelsSRGBA[idx + 2])
                 borderMaxs.append(max(r, max(g, b)))
                 borderMins.append(min(r, min(g, b)))
             }
@@ -231,9 +240,9 @@ public enum RollAnalyzer {
             for x in stride(from: fx0, to: fx1, by: step) {
                 let idx = (y * width + x) * 4
                 let sr = pixelsSRGBA[idx]
-                let r = srgbToLin(sr)
-                let g = srgbToLin(pixelsSRGBA[idx + 1])
-                let b = srgbToLin(pixelsSRGBA[idx + 2])
+                let r = toLin(sr)
+                let g = toLin(pixelsSRGBA[idx + 1])
+                let b = toLin(pixelsSRGBA[idx + 2])
 
                 // C-41 orange film strip (includes unexposed border rebate, excludes black holder & white sprocket holes)
                 let isOrangeFilm = (r > rOrangeFloor && g > gOrangeFloor && b > bOrangeFloor && b < g * 0.85 && g < r * 0.95)
@@ -266,9 +275,9 @@ public enum RollAnalyzer {
             for y in stride(from: fy0, to: fy1, by: step) {
                 for x in stride(from: fx0, to: fx1, by: step) {
                     let idx = (y * width + x) * 4
-                    let r = srgbToLin(pixelsSRGBA[idx])
-                    let g = srgbToLin(pixelsSRGBA[idx + 1])
-                    let b = srgbToLin(pixelsSRGBA[idx + 2])
+                    let r = toLin(pixelsSRGBA[idx])
+                    let g = toLin(pixelsSRGBA[idx + 1])
+                    let b = toLin(pixelsSRGBA[idx + 2])
                     if (r + g + b) > nonOrangeSumFloor && !(r > 0.96 && g > 0.96 && b > 0.96) {
                         rebateR.append(r)
                         rebateG.append(g)
@@ -285,9 +294,9 @@ public enum RollAnalyzer {
             for y in stride(from: iy0, to: iy1, by: step) {
                 for x in stride(from: ix0, to: ix1, by: step) {
                     let idx = (y * width + x) * 4
-                    let r = srgbToLin(pixelsSRGBA[idx])
-                    let g = srgbToLin(pixelsSRGBA[idx + 1])
-                    let b = srgbToLin(pixelsSRGBA[idx + 2])
+                    let r = toLin(pixelsSRGBA[idx])
+                    let g = toLin(pixelsSRGBA[idx + 1])
+                    let b = toLin(pixelsSRGBA[idx + 2])
                     if (r + g + b) > nonOrangeSumFloor && !(r > 0.96 && g > 0.96 && b > 0.96) {
                         innerR.append(r)
                         innerG.append(g)
@@ -301,9 +310,9 @@ public enum RollAnalyzer {
             let strideStep = max(4, (width * height / 256) * 4)
             let limit = width * height * 4
             for i in stride(from: 0, to: limit, by: strideStep) {
-                let r = max(srgbToLin(pixelsSRGBA[i]), 1e-4)
-                let g = max(srgbToLin(pixelsSRGBA[i + 1]), 1e-4)
-                let b = max(srgbToLin(pixelsSRGBA[i + 2]), 1e-4)
+                let r = max(toLin(pixelsSRGBA[i]), 1e-4)
+                let g = max(toLin(pixelsSRGBA[i + 1]), 1e-4)
+                let b = max(toLin(pixelsSRGBA[i + 2]), 1e-4)
                 innerR.append(r)
                 innerG.append(g)
                 innerB.append(b)
@@ -495,7 +504,8 @@ public enum RollAnalyzer {
         height: Int,
         pixelsSRGBA: [Float],
         normalizedU: Double,
-        normalizedV: Double
+        normalizedV: Double,
+        linearInput: Bool = false
     ) -> SIMD3<Float> {
         guard width > 0, height > 0, pixelsSRGBA.count >= width * height * 4,
               normalizedU.isFinite, normalizedV.isFinite else {
@@ -505,6 +515,12 @@ public enum RollAnalyzer {
         let v = min(max(normalizedV, 0.0), 1.0)
         let cx = min(max(Int(u * Double(width)), 0), width - 1)
         let cy = min(max(Int(v * Double(height)), 0), height - 1)
+
+        @inline(__always)
+        func toLin(_ c: Float) -> Float {
+            if linearInput { return c.isFinite ? max(c, 0.0) : 0.0 }
+            return srgbToLin(c)
+        }
 
         var sumR: Float = 0
         var sumG: Float = 0
@@ -516,9 +532,9 @@ public enum RollAnalyzer {
                 let x = min(max(cx + dx, 0), width - 1)
                 let y = min(max(cy + dy, 0), height - 1)
                 let idx = (y * width + x) * 4
-                sumR += srgbToLin(pixelsSRGBA[idx])
-                sumG += srgbToLin(pixelsSRGBA[idx + 1])
-                sumB += srgbToLin(pixelsSRGBA[idx + 2])
+                sumR += toLin(pixelsSRGBA[idx])
+                sumG += toLin(pixelsSRGBA[idx + 1])
+                sumB += toLin(pixelsSRGBA[idx + 2])
                 count += 1
             }
         }
@@ -539,7 +555,8 @@ public enum RollAnalyzer {
         pixelsSRGBA: [Float],
         normalizedU: Double,
         normalizedV: Double,
-        radius: Int = 4
+        radius: Int = 4,
+        linearInput: Bool = false
     ) -> SIMD3<Float>? {
         guard width >= 1, height >= 1, pixelsSRGBA.count >= width * height * 4,
               normalizedU.isFinite, normalizedV.isFinite else {
@@ -558,15 +575,21 @@ public enum RollAnalyzer {
         gs.reserveCapacity(cap)
         bs.reserveCapacity(cap)
 
+        @inline(__always)
+        func toLin(_ c: Float) -> Float {
+            if linearInput { return c.isFinite ? max(c, 0.0) : 0.0 }
+            return srgbToLin(c)
+        }
+
         for dy in -rad...rad {
             let y = min(max(cy + dy, 0), height - 1)
             let rowOff = y * width
             for dx in -rad...rad {
                 let x = min(max(cx + dx, 0), width - 1)
                 let idx = (rowOff + x) * 4
-                rs.append(srgbToLin(pixelsSRGBA[idx]))
-                gs.append(srgbToLin(pixelsSRGBA[idx + 1]))
-                bs.append(srgbToLin(pixelsSRGBA[idx + 2]))
+                rs.append(toLin(pixelsSRGBA[idx]))
+                gs.append(toLin(pixelsSRGBA[idx + 1]))
+                bs.append(toLin(pixelsSRGBA[idx + 2]))
             }
         }
         return SIMD3<Float>(

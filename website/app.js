@@ -1,4 +1,4 @@
-/* Unmask v0.3.6 Web Studio · Bootstrap, Roll Actions, File Import, Metadata & Keyboard Shortcuts
+/* Unmask v0.3.7 Web Studio · Bootstrap, Roll Actions, File Import, Metadata & Keyboard Shortcuts
    Coordinates app-state.js, app-viewport.js, and app-export.js via window.UnmaskStudio. */
 
 (function () {
@@ -24,7 +24,7 @@
     abortPendingPreviewLoad();
     if (frame.previewPixels) {
       frame.lastUsedAt = ++runtime.lruClock;
-      if (frame.recipe.hasCustomFilmBase && frame.statsDirty) {
+      if (frame.statsDirty) {
         S.recomputeFrameStatsForRecipe(frame);
         S.recomputeRollStats();
       }
@@ -57,14 +57,16 @@
       }
       if (ac.signal.aborted || epoch !== runtime.reloadEpoch || state.activeId !== frame.id) return;
 
-      const prev = C.downsampleFloatRGBA(decoded.pixels, decoded.width, decoded.height, consts.PREVIEW_MAX_DIM);
+      const prev = C.downsampleFloatRGBA(decoded.pixels, decoded.width, decoded.height, consts.PREVIEW_MAX_DIM, {
+        linearInput: Boolean(frame.recipe.linearInput),
+      });
       frame.previewPixels = prev.pixels;
       frame.previewWidth = prev.width;
       frame.previewHeight = prev.height;
       frame.lastUsedAt = ++runtime.lruClock;
       S.enforcePreviewBudget(frame.id);
 
-      if (frame.recipe.hasCustomFilmBase) {
+      if (frame.statsDirty || frame.recipe.hasCustomFilmBase || frame.recipe.linearInput) {
         S.recomputeFrameStatsForRecipe(frame);
         S.recomputeRollStats();
       }
@@ -105,6 +107,8 @@
     state.isCropping = false;
     state.cropDraft = null;
     state.cropDrag = null;
+    state.straightenDraft = 0;
+    state.isAdjustingStraighten = false;
     if (!opts.keepSelection) {
       state.selectedIds = new Set([frame.id]);
       state.selectionAnchorId = frame.id;
@@ -213,6 +217,8 @@
       S.resetZoom(false);
       state.cropDraft = null;
       state.cropDrag = null;
+      state.straightenDraft = 0;
+      state.isAdjustingStraighten = false;
       state.sizeSamples.clear();
       state.lastFormatSample.clear();
       state.undoStack.length = 0;
@@ -236,6 +242,8 @@
       state.isCropping = false;
       state.cropDraft = null;
       state.cropDrag = null;
+      state.straightenDraft = 0;
+      state.isAdjustingStraighten = false;
       if (state.selectedIds.size === 0) state.selectedIds.add(next.id);
       state.selectionAnchorId = next.id;
     }
@@ -256,6 +264,8 @@
     state.isCropping = false;
     state.cropDraft = null;
     state.cropDrag = null;
+    state.straightenDraft = 0;
+    state.isAdjustingStraighten = false;
     S.clearHudFeedback();
     S.resetZoom(false);
     if (state.frames.length > 0) {
@@ -285,6 +295,13 @@
         S.recomputeFrameStatsForRecipe(frame);
       }
     }
+    // Copy linearInput ONLY onto toggleable TIFF frames (never RAW/DNG/JPEG/auto-linearized ICC)
+    if (typeof src.linearInput === "boolean" && frame.isTIFFSource && !frame.autoLinearized) {
+      if (Boolean(frame.recipe.linearInput) !== src.linearInput) {
+        frame.recipe.linearInput = src.linearInput;
+        S.recomputeFrameStatsForRecipe(frame);
+      }
+    }
   }
 
   function copySettings() {
@@ -295,6 +312,9 @@
     for (const k of consts.COPYABLE_KEYS) {
       copied[k] = active.recipe[k];
     }
+    copied.linearInput = active.isTIFFSource && !active.autoLinearized
+      ? Boolean(active.recipe.linearInput)
+      : null;
     state.copiedSettings = copied;
     S.updateRollBarUI();
     S.announce(`Copied settings from ${active.title}.`);
@@ -322,6 +342,9 @@
     for (const k of consts.COPYABLE_KEYS) {
       src[k] = active.recipe[k];
     }
+    src.linearInput = active.isTIFFSource && !active.autoLinearized
+      ? Boolean(active.recipe.linearInput)
+      : null;
     S.applyRecipeMutation(targets, (frame) => {
       if (frame.id === active.id) return;
       applySharedSettings(src, frame);
@@ -354,6 +377,9 @@
       if (f.recipe.crop) {
         f.recipe.crop = S.transformCropForFlipH(f.recipe.crop);
       }
+      if (Math.abs(f.recipe.straightenDegrees || 0) > 1e-4) {
+        f.recipe.straightenDegrees = -f.recipe.straightenDegrees;
+      }
     });
   }
 
@@ -366,6 +392,9 @@
     const thumb = C.downsampleFloatRGBA(prev.pixels, prev.width, prev.height, consts.THUMB_MAX_DIM);
     const stats = C.analyzeFrame(prev.pixels, prev.width, prev.height);
 
+    const isTiff = !isSample && !isRaw && S.isTiffFileName(fileName || title);
+    const autoLinearized = Boolean(decoded && decoded.autoLinearized);
+
     return {
       id: runtime.nextFrameId++,
       title,
@@ -373,6 +402,9 @@
       file: file || null,
       isSample: Boolean(isSample),
       isRaw: Boolean(isRaw),
+      isTIFFSource: isTiff,
+      autoLinearized,
+      autoStatsLinearInput: false,
       nativeWidth: nativeW,
       nativeHeight: nativeH,
       rawMeta: decoded.metadata || null,
@@ -478,6 +510,7 @@
     let firstAddedId = null;
     let importedCount = 0;
     const failedNames = [];
+    let lastErrorMessage = "";
 
     try {
       for (let i = 0; i < files.length; i++) {
@@ -551,6 +584,7 @@
         } catch (err) {
           if (err && err.name === "AbortError") break;
           failedNames.push(file.name);
+          if (err && err.message) lastErrorMessage = String(err.message);
         }
       }
     } finally {
@@ -571,8 +605,12 @@
       const sample = failedNames.slice(0, 3).map(S.escapeHtml).join(", ");
       const more = failedNames.length > 3 ? ` (+${failedNames.length - 3} more)` : "";
       const hasRawFailure = failedNames.some((n) => S.isRawFileName(n));
+      const detail =
+        failedNames.length === 1 && /compressed DNG variant/i.test(lastErrorMessage)
+          ? S.escapeHtml(lastErrorMessage)
+          : "Unmask opens camera RAW (NEF, CR3, ARW, DNG and more), TIFF, JPEG, PNG, and WebP.";
       S.showNotice(
-        `<strong>Couldn’t open ${failedNames.length} file${failedNames.length > 1 ? "s" : ""}</strong> (${sample}${more}). Unmask opens camera RAW (NEF, CR3, ARW, DNG and more), TIFF, JPEG, PNG, and WebP.`,
+        `<strong>Couldn’t open ${failedNames.length} file${failedNames.length > 1 ? "s" : ""}</strong> (${sample}${more}). ${detail}`,
         { suggestMac: hasRawFailure }
       );
     }
@@ -705,6 +743,19 @@
       S.recomputeFrameStatsForRecipe(f);
     });
   });
+
+  if (dom.chkLinearInput) {
+    dom.chkLinearInput.addEventListener("change", () => {
+      const frame = S.getActiveFrame();
+      if (!frame || state.isBusy || !frame.isTIFFSource || frame.autoLinearized) return;
+      const nextLinear = Boolean(dom.chkLinearInput.checked);
+      S.applyRecipeMutation(frame, (f) => {
+        f.recipe.linearInput = nextLinear;
+        S.recomputeFrameStatsForRecipe(f);
+      });
+      S.announce(nextLinear ? "Linear gamma 1.0 TIFF input enabled." : "Standard sRGB TIFF input enabled.");
+    });
+  }
 
   dom.btnReset.addEventListener("click", () => {
     const frame = S.getActiveFrame();
@@ -971,7 +1022,7 @@
     } else if (e.key === "Escape" && state.isCropping) {
       e.preventDefault();
       S.cancelCropMode();
-    } else if (e.key === "Enter" && state.isCropping && !isInteractiveOrButton) {
+    } else if (e.key === "Enter" && state.isCropping && (!isInteractiveOrButton || target === dom.slStraighten)) {
       e.preventDefault();
       const frame = S.getActiveFrame();
       if (frame) S.applyCropToTargets(frame);

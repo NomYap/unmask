@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Unmask · Free Film Negative Converter</title>
-  <meta name="description" content="Turn camera-scanned film negatives (RAW, TIFF, JPEG) into natural positives right in your browser. Convert one frame or a roll locally. Free &amp; open source." />
+  <meta name="description" content="Turn 35mm &amp; 120 C-41 and B&amp;W film scans (RAW, 16-bit TIFF, JPEG) into natural positives locally in your browser. Zero uploads, no limits, free &amp; open source." />
   <meta name="theme-color" content="#F3F3F5" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0A0A0C" media="(prefers-color-scheme: dark)" />
   <link rel="canonical" href="https://unmaskfilm.com/" />
@@ -16,7 +16,7 @@
   <meta property="og:url" content="https://unmaskfilm.com/" />
   <meta property="og:site_name" content="Unmask" />
   <meta property="og:title" content="Unmask · Free Film Negative Converter" />
-  <meta property="og:description" content="Turn RAW, TIFF, and JPEG scans of your film negatives into natural positives, right in your browser. Crop, match colour across a roll, and export 16-bit TIFF with your film details. Free and open source." />
+  <meta property="og:description" content="Turn 35mm &amp; 120 C-41 and B&amp;W film scans (RAW, 16-bit TIFF, JPEG) into natural positives locally in your browser. Zero uploads, no limits, free &amp; open source." />
   <meta property="og:image" content="https://unmaskfilm.com/assets/og-card.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
@@ -26,16 +26,16 @@
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Unmask · Free Film Negative Converter" />
-  <meta name="twitter:description" content="Turn RAW, TIFF, and JPEG scans of your film negatives into natural positives, right in your browser. Your photos stay on your computer. Free and open source." />
+  <meta name="twitter:description" content="Turn 35mm &amp; 120 C-41 and B&amp;W film scans (RAW, 16-bit TIFF, JPEG) into natural positives locally in your browser. Zero uploads, no limits, free &amp; open source." />
   <meta name="twitter:image" content="https://unmaskfilm.com/assets/og-card.jpg" />
   <meta name="twitter:image:alt" content="Split view of an orange C-41 35mm film negative converted locally into a natural colour positive in Unmask" />
 
-  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg?v=0.3.6" />
-  <link rel="icon" type="image/png" sizes="96x96" href="./assets/favicon.png?v=0.3.6" />
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg?v=0.3.7" />
+  <link rel="icon" type="image/png" sizes="96x96" href="./assets/favicon.png?v=0.3.7" />
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
 
   <!-- Self-hosted Latin WOFF2 typography declared in styles.css (zero third-party requests) -->
-  <link rel="stylesheet" href="./styles.css?v=0.3.6" />
+  <link rel="stylesheet" href="./styles.css?v=0.3.7" />
 
   <script type="application/ld+json">
   {
@@ -50,7 +50,7 @@
     "license": "https://www.gnu.org/licenses/gpl-3.0.en.html",
     "applicationCategory": "PhotographyApplication",
     "operatingSystem": "Web Browser (Windows, Linux, macOS), macOS 14.0+ (Apple Silicon)",
-    "softwareVersion": "0.3.6",
+    "softwareVersion": "0.3.7",
     "isAccessibleForFree": true,
     "offers": {
       "@type": "Offer",
@@ -59,8 +59,9 @@
     },
     "featureList": [
       "1-Click Rec.2020 C-41 film negative inversion and automatic Silver B&W detection",
-      "100% local in-browser 14-bit Camera RAW decoding (.NEF, .CR3, .CR2, .ARW, .DNG, .RAF, .ORF, .RW2 and more)",
-      "Interactive non-destructive Crop with aspect ratios and Apply to Roll",
+      "100% local in-browser 14-bit Camera RAW decoding via LibRaw (.NEF, .CR3, .CR2, .ARW, .RAF, uncompressed and 3-channel Deflate .DNG, .ORF, .RW2 and more)",
+      "Interactive orientation-aware non-destructive Crop (3:2, 4:3, 6:7, 1:1, 4:5) and fine tilt straightening (±10°) with Apply to Roll",
+      "8/16-bit sRGB and linear scanner TIFF support (automatic linear ICC detection plus Linear γ 1.0 toggle for untagged VueScan Raw TIFFs)",
       "Multi-frame roll filmstrip with opt-in Roll Analysis, Undo/Redo, Copy/Paste, and Sync",
       "16-bit RGB TIFF (with sRGB ICC profile), lossless PNG, and JPEG export with live file-size estimates and EXIF Film Metadata",
       "Direct Save-to-Folder and batch ZIP export, plus installable offline app support",
@@ -124,10 +125,10 @@
     <section class="intro" aria-labelledby="hero-heading">
       <div class="wrap wrap-wide intro-inner">
         <div class="intro-copy">
-          <p class="intro-eyebrow">Local darkroom · Zero uploads · Free &amp; open source</p>
+          <p class="intro-eyebrow">100% local · Zero uploads · No limits or watermarks · GPLv3</p>
           <h1 id="hero-heading">Turn film negatives into positives, right in your browser.</h1>
           <p class="intro-sub">
-            Drop in a scan of your negatives and see the photo in seconds. Everything happens on your computer, so nothing is ever uploaded.
+            Drop in a 35mm or 120 C-41 or B&amp;W scan (real camera RAW, TIFF, or JPEG) and see the positive in seconds. Everything runs locally in your browser with zero uploads.
           </p>
         </div>
       </div>
@@ -171,10 +172,11 @@
                 <span>Before / After</span>
                 <kbd>\</kbd>
               </button>
-              <button type="button" class="tbtn tbtn-icon" id="btnCrop" aria-pressed="false" title="Crop frame (C)" aria-label="Crop frame" disabled>
+              <button type="button" class="tbtn tbtn-icon" id="btnCrop" aria-pressed="false" title="Crop &amp; straighten frame (C)" aria-label="Crop and straighten frame" disabled>
                 <svg class="ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M5.5 2.5v10h10M2.5 5.5h10v10"/>
                 </svg>
+                <span class="crop-angle-badge" id="cropAngleBadge" hidden></span>
               </button>
               <button type="button" class="tbtn tbtn-icon" id="btnFlipH" aria-pressed="false" title="Flip horizontal (H)" aria-label="Flip horizontal" disabled>
                 <svg class="ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -223,16 +225,23 @@
               <div class="crop-aspect-seg" role="group" aria-label="Crop aspect ratio">
                 <button type="button" class="crop-aspect-btn active" data-aspect="free" aria-pressed="true">Free</button>
                 <button type="button" class="crop-aspect-btn" data-aspect="3:2" aria-pressed="false">3:2</button>
-                <button type="button" class="crop-aspect-btn" data-aspect="4:5" aria-pressed="false">4:5</button>
+                <button type="button" class="crop-aspect-btn" data-aspect="4:3" aria-pressed="false">4:3</button>
+                <button type="button" class="crop-aspect-btn" data-aspect="6:7" aria-pressed="false">6:7</button>
                 <button type="button" class="crop-aspect-btn" data-aspect="1:1" aria-pressed="false">1:1</button>
-                <button type="button" class="crop-aspect-btn" data-aspect="original" aria-pressed="false">Original</button>
+                <button type="button" class="crop-aspect-btn" data-aspect="4:5" aria-pressed="false">4:5</button>
               </div>
             </div>
 
+            <div class="crop-bar-group crop-straighten-group">
+              <label class="crop-bar-label" for="slStraighten">Straighten</label>
+              <input type="range" class="crop-straighten-slider" id="slStraighten" min="-10" max="10" step="0.1" value="0" aria-label="Straighten tilt in degrees" />
+              <button type="button" class="crop-straighten-val" id="btnStraightenVal" title="Click to reset tilt to 0.0°">0.0°</button>
+            </div>
+
             <div class="crop-bar-group">
-              <button type="button" class="tbtn tbtn-sm tbtn-primary" id="btnCropApply" title="Apply crop (Enter)">Apply</button>
-              <button type="button" class="tbtn tbtn-sm" id="btnCropApplyRoll" hidden title="Use this crop on every frame in the roll">Apply to Roll</button>
-              <button type="button" class="tbtn tbtn-sm" id="btnCropReset" title="Reset to the full frame">Reset Crop</button>
+              <button type="button" class="tbtn tbtn-sm tbtn-primary" id="btnCropApply" title="Apply crop &amp; straighten (Enter)">Apply</button>
+              <button type="button" class="tbtn tbtn-sm" id="btnCropApplyRoll" hidden title="Use this crop &amp; tilt on every frame in the roll">Apply to Roll</button>
+              <button type="button" class="tbtn tbtn-sm" id="btnCropReset" title="Reset crop &amp; tilt to full frame">Reset Crop</button>
               <button type="button" class="tbtn tbtn-sm tbtn-quiet" id="btnCropCancel" title="Cancel crop (Esc)">Cancel</button>
             </div>
           </div>
@@ -315,6 +324,7 @@
                       <span class="crop-grid-h crop-grid-h1"></span>
                       <span class="crop-grid-h crop-grid-h2"></span>
                     </div>
+                    <div class="crop-level-grid" id="cropLevelGrid" aria-hidden="true"></div>
                     <div class="crop-handle crop-handle-nw" data-crop-action="nw"></div>
                     <div class="crop-handle crop-handle-ne" data-crop-action="ne"></div>
                     <div class="crop-handle crop-handle-sw" data-crop-action="sw"></div>
@@ -479,6 +489,14 @@
                     </div>
                   </div>
 
+                  <div class="linear-input-row" id="linearInputRow" hidden>
+                    <label class="linear-input-toggle" title="For untagged linear 16-bit VueScan Raw TIFFs. ICC-tagged linear TIFFs like SilverFast HDR are detected automatically.">
+                      <input type="checkbox" id="chkLinearInput" />
+                      <span>Linear input (&gamma; 1.0)</span>
+                    </label>
+                    <span class="linear-auto-badge" id="linearAutoBadge" hidden>Auto-detected linear ICC</span>
+                  </div>
+
                   <p class="tune-hint">Tip: double-click any slider to reset it.</p>
                 </div>
               </details>
@@ -598,12 +616,12 @@
 
         <div class="compare-grid">
           <article class="compare-card compare-card-featured">
-            <span class="card-tag card-tag-teal">Web Studio · Windows, Linux &amp; Mac</span>
+            <span class="card-tag card-tag-teal">Web Studio · Chrome, Firefox &amp; Safari</span>
             <h3>Everything you need, in the browser</h3>
-            <p class="card-desc">Nothing to install and no account needed. It works offline once loaded, for colour negative and black-and-white film alike.</p>
+            <p class="card-desc">Nothing to install, no account, and no WebGPU required. Runs offline once loaded for C-41 colour and B&amp;W negatives.</p>
             <ul class="check-list">
-              <li><strong>Camera RAW, TIFF &amp; JPEG:</strong> Nikon NEF, Canon CR3 and CR2, Sony ARW, Fuji RAF, DNG, scanner TIFFs, and JPEGs</li>
-              <li><strong>Crop and roll tools:</strong> crop one frame or the whole roll, keep colour even with Roll Analysis, copy and sync settings, undo anything</li>
+              <li><strong>Real Camera RAW, TIFF &amp; DNG:</strong> decodes full sensor RAW via LibRaw (NEF, CR3/CR2, ARW, RAF, ORF, RW2, not embedded previews), uncompressed &amp; 3-channel Deflate Linear DNGs, 16-bit sRGB &amp; linear scanner TIFFs, and JPEGs</li>
+              <li><strong>Crop, tilt &amp; roll tools:</strong> crop with 35mm/120 ratios and fine tilt straightening (±10°), keep colour steady with Roll Analysis, sample tricky bases with Pick Base, snap casts with Pick Neutral (W)</li>
               <li><strong>Archival exports:</strong> 16-bit TIFF with an sRGB profile, lossless PNG, or JPEG, with your film and camera details in the EXIF</li>
               <li><strong>Batch saving:</strong> save straight to a folder (Chrome and Edge) or download one .zip file</li>
             </ul>
@@ -617,7 +635,7 @@
               <li><strong>~10x faster RAW exports:</strong> 0.35 s per 24 MP RAW on Apple Silicon, compared to about 4 s in the browser</li>
               <li><strong>Big rolls without memory limits:</strong> export full 36-frame 16-bit TIFF rolls straight to disk, no browser RAM cap or .zip step</li>
               <li><strong>Remembers your edits:</strong> changes stay saved after you close the app, plus <strong>Finder Open With…</strong> and Recent Rolls</li>
-              <li><strong>400% zoom &amp; pro scanner files:</strong> inspect fine grain up close, with wide-gamut VueScan and SilverFast TIFFs plus HEIC</li>
+              <li><strong>400% zoom &amp; pro scanner files:</strong> inspect fine grain up close, plus wide-gamut ProPhoto &amp; linear VueScan/SilverFast TIFFs, Apple ProRAW, and HEIC</li>
             </ul>
             <div class="mac-card-cta">
               <a class="btn-ink btn-mac-cta" href="https://github.com/NomYap/unmask/releases/latest/download/Unmask-AppleSilicon.dmg" target="_blank" rel="noopener noreferrer">
@@ -664,7 +682,7 @@
           </div>
           <div class="pillar">
             <h3>Made for real film scans</h3>
-            <p>Camera RAWs, 16-bit scanner TIFFs, and JPEGs all work, whether you&rsquo;re converting one frame or matching colour across a whole roll.</p>
+            <p>Camera RAWs (full sensor demosaicing via LibRaw), 16-bit scanner TIFFs, and JPEGs all work locally, whether you are converting one frame or matching colour across a whole roll.</p>
           </div>
           <div class="pillar">
             <h3>Free, with no catch</h3>
@@ -714,12 +732,12 @@
   <div class="sr-only" role="status" aria-live="polite" id="liveAnnounce"></div>
 
   <!-- Unmask local GPU + on-demand Camera RAW engine & modular Web Studio (deferred, zero uploads) -->
-  <script src="./converter.js?v=0.3.6" defer></script>
-  <script src="./encoders.js?v=0.3.6" defer></script>
-  <script src="./raw-decoder.js?v=0.3.6" defer></script>
-  <script src="./app-state.js?v=0.3.6" defer></script>
-  <script src="./app-viewport.js?v=0.3.6" defer></script>
-  <script src="./app-export.js?v=0.3.6" defer></script>
-  <script src="./app.js?v=0.3.6" defer></script>
+  <script src="./converter.js?v=0.3.7" defer></script>
+  <script src="./encoders.js?v=0.3.7" defer></script>
+  <script src="./raw-decoder.js?v=0.3.7" defer></script>
+  <script src="./app-state.js?v=0.3.7" defer></script>
+  <script src="./app-viewport.js?v=0.3.7" defer></script>
+  <script src="./app-export.js?v=0.3.7" defer></script>
+  <script src="./app.js?v=0.3.7" defer></script>
 </body>
 </html>

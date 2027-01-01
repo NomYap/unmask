@@ -126,8 +126,11 @@ extension FilmRollViewModel {
             if isCropping {
                 isCropping = false
                 draftCrop = .full
+                draftStraighten = 0.0
+                isAdjustingStraighten = false
                 cropDragStartRect = nil
                 cropDragHandle = nil
+                cropPresetBase = nil
             }
             if holdingBeforePreview && targets.contains(where: { $0.id == selectedItem?.id }) {
                 holdingBeforePreview = false
@@ -159,8 +162,11 @@ extension FilmRollViewModel {
             if isCropping {
                 isCropping = false
                 draftCrop = .full
+                draftStraighten = 0.0
+                isAdjustingStraighten = false
                 cropDragStartRect = nil
                 cropDragHandle = nil
+                cropPresetBase = nil
             }
             if holdingBeforePreview && targets.contains(where: { $0.id == selectedItem?.id }) {
                 holdingBeforePreview = false
@@ -200,6 +206,9 @@ extension FilmRollViewModel {
         let delta = clockwise ? 1 : 3
         if isCropping {
             draftCrop = draftCrop.rotated(byQuarterTurns: delta) ?? .full
+            if let base = cropPresetBase {
+                cropPresetBase = base.rotated(byQuarterTurns: delta) ?? .full
+            }
         }
         updateSelectedRecipe { r in
             r.rotationQuarterTurns = Self.rotatedQuarterTurns(
@@ -216,11 +225,20 @@ extension FilmRollViewModel {
     public func flipSelectedHorizontal() {
         if isCropping {
             draftCrop = draftCrop.flippedHorizontally() ?? .full
+            if let base = cropPresetBase {
+                cropPresetBase = base.flippedHorizontally() ?? .full
+            }
+            if abs(draftStraighten) > 1e-4 {
+                draftStraighten = -draftStraighten
+            }
         }
         updateSelectedRecipe { r in
             r.flipHorizontal.toggle()
             if let existing = r.crop {
                 r.crop = existing.flippedHorizontally()
+            }
+            if abs(r.straightenDegrees) > 1e-4 {
+                r.straightenDegrees = -r.straightenDegrees
             }
         }
     }
@@ -245,17 +263,23 @@ extension FilmRollViewModel {
         cropAspect = .free
         // Smart 3.5% default inset on uncropped frames so users can immediately trim film borders or press Enter
         draftCrop = item.recipe.crop?.normalized() ?? CropRect(x: 0.035, y: 0.035, w: 0.93, h: 0.93)
+        draftStraighten = item.recipe.straightenDegrees
+        isAdjustingStraighten = false
         cropDragStartRect = nil
         cropDragHandle = nil
+        cropPresetBase = nil
         triggerPreviewRender()
-        statusBannerMessage = "Drag handles to crop · Enter to apply · Esc to cancel"
+        statusBannerMessage = "Drag handles to crop or adjust Tilt · Enter to apply · Esc to cancel"
     }
 
     public func cancelCrop() {
         guard isCropping else { return }
         isCropping = false
+        draftStraighten = 0.0
+        isAdjustingStraighten = false
         cropDragStartRect = nil
         cropDragHandle = nil
+        cropPresetBase = nil
         triggerPreviewRender()
         statusBannerMessage = "Crop cancelled"
     }
@@ -264,49 +288,89 @@ extension FilmRollViewModel {
         guard isCropping else { return }
         cropAspect = .free
         draftCrop = .full
+        draftStraighten = 0.0
+        isAdjustingStraighten = false
+        cropPresetBase = nil
+        triggerPreviewRender()
         scheduleExportSizeEstimate()
+    }
+
+    public func setDraftStraighten(_ degrees: Double) {
+        guard isCropping else { return }
+        let clamped = degrees.isFinite ? min(max(degrees, -10.0), 10.0) : 0.0
+        let rounded = (clamped * 10.0).rounded() / 10.0
+        let snapped = abs(rounded) < 0.05 ? 0.0 : rounded
+        guard abs(snapped - draftStraighten) > 1e-4 else { return }
+        draftStraighten = snapped
+        triggerPreviewRender()
+    }
+
+    public func resetDraftStraighten() {
+        setDraftStraighten(0.0)
     }
 
     public func setCropAspect(_ aspect: CropAspect) {
         cropAspect = aspect
-        guard isCropping,
-              let item = selectedItem,
-              let targetRatio = targetAspectRatio(for: item, aspect: aspect) else {
+        guard isCropping, let item = selectedItem else { return }
+        guard let targetRatio = targetAspectRatio(for: item, aspect: aspect) else {
+            cropPresetBase = nil
             return
         }
+        if cropPresetBase == nil {
+            cropPresetBase = draftCrop
+        }
+        let base = cropPresetBase ?? draftCrop
         let imgAspect = postRotationAspect(for: item)
-        draftCrop = Self.fitAspectCrop(base: draftCrop, targetRatio: targetRatio, imageAspect: imgAspect)
+        draftCrop = Self.fitAspectCrop(base: base, targetRatio: targetRatio, imageAspect: imgAspect)
         scheduleExportSizeEstimate()
     }
 
     public func applyCrop() {
         guard isCropping, let item = selectedItem else { return }
         let normalized = draftCrop.normalized()
+        let clampedStraighten = draftStraighten.isFinite ? min(max((draftStraighten * 10.0).rounded() / 10.0, -10.0), 10.0) : 0.0
+        let finalStraighten = abs(clampedStraighten) < 0.05 ? 0.0 : clampedStraighten
         isCropping = false
+        isAdjustingStraighten = false
         cropDragStartRect = nil
         cropDragHandle = nil
-        let alreadyEqual = (item.recipe.crop?.isEffectivelyEqual(to: normalized)) ?? (normalized == nil)
-        if !alreadyEqual {
+        cropPresetBase = nil
+        let cropEqual = (item.recipe.crop?.isEffectivelyEqual(to: normalized)) ?? (normalized == nil)
+        let straightenEqual = abs(item.recipe.straightenDegrees - finalStraighten) < 1e-4
+        if !cropEqual || !straightenEqual {
             performEdit(on: [item]) {
                 item.recipe.crop = normalized
+                item.recipe.straightenDegrees = finalStraighten
             }
         } else {
             triggerPreviewRender()
         }
-        statusBannerMessage = normalized == nil ? "Crop reset to full frame" : "Applied crop to \(item.title)"
+        if normalized == nil && finalStraighten == 0.0 {
+            statusBannerMessage = "Crop and tilt reset to full frame"
+        } else if normalized == nil {
+            statusBannerMessage = String(format: "Straightened %@ by %+.1f°", item.title, finalStraighten)
+        } else if finalStraighten != 0.0 {
+            statusBannerMessage = String(format: "Applied crop & %+.1f° tilt to %@", finalStraighten, item.title)
+        } else {
+            statusBannerMessage = "Applied crop to \(item.title)"
+        }
     }
 
     public func applyCropToRoll() {
         guard isCropping, let source = selectedItem, !items.isEmpty else { return }
         let normalized = draftCrop.normalized()
+        let clampedStraighten = draftStraighten.isFinite ? min(max((draftStraighten * 10.0).rounded() / 10.0, -10.0), 10.0) : 0.0
+        let finalStraighten = abs(clampedStraighten) < 0.05 ? 0.0 : clampedStraighten
         let srcTurns = source.recipe.rotationQuarterTurns
         let srcFlip = source.recipe.flipHorizontal
         isCropping = false
+        isAdjustingStraighten = false
         cropDragStartRect = nil
         cropDragHandle = nil
+        cropPresetBase = nil
 
         let targets = batchTargets
-        var changedPairs: [(FilmItem, CropRect?)] = []
+        var changedTuples: [(FilmItem, CropRect?, Double)] = []
         for frame in targets {
             let mappedCrop: CropRect?
             if let norm = normalized {
@@ -319,16 +383,19 @@ extension FilmRollViewModel {
             } else {
                 mappedCrop = nil
             }
-            let alreadyEqual = (frame.recipe.crop?.isEffectivelyEqual(to: mappedCrop)) ?? (mappedCrop == nil)
-            if !alreadyEqual {
-                changedPairs.append((frame, mappedCrop))
+            let mappedStraighten = (frame.recipe.flipHorizontal == srcFlip) ? finalStraighten : -finalStraighten
+            let cropEqual = (frame.recipe.crop?.isEffectivelyEqual(to: mappedCrop)) ?? (mappedCrop == nil)
+            let straightenEqual = abs(frame.recipe.straightenDegrees - mappedStraighten) < 1e-4
+            if !cropEqual || !straightenEqual {
+                changedTuples.append((frame, mappedCrop, mappedStraighten))
             }
         }
 
-        if !changedPairs.isEmpty {
-            performEdit(on: changedPairs.map(\.0)) {
-                for (frame, crop) in changedPairs {
+        if !changedTuples.isEmpty {
+            performEdit(on: changedTuples.map(\.0)) {
+                for (frame, crop, straighten) in changedTuples {
                     frame.recipe.crop = crop
+                    frame.recipe.straightenDegrees = straighten
                 }
             }
         } else {
@@ -336,9 +403,13 @@ extension FilmRollViewModel {
         }
 
         let scope = selectionTargets.count > 1 ? "\(targets.count) selected frames" : "all \(targets.count) frames"
-        statusBannerMessage = normalized == nil
-            ? "Reset crop on \(scope)"
-            : "Applied crop to \(scope)"
+        if normalized == nil && finalStraighten == 0.0 {
+            statusBannerMessage = "Reset crop and tilt on \(scope)"
+        } else if finalStraighten != 0.0 {
+            statusBannerMessage = String(format: "Applied crop & %+.1f° tilt to %@", finalStraighten, scope)
+        } else {
+            statusBannerMessage = "Applied crop to \(scope)"
+        }
     }
 
     public func updateCropDrag(handle: CropDragHandle, translation: CGSize, imageSize: CGSize) {
@@ -351,6 +422,7 @@ extension FilmRollViewModel {
         if cropDragStartRect == nil || cropDragHandle != handle {
             cropDragStartRect = draftCrop
             cropDragHandle = handle
+            cropPresetBase = nil
         }
         let start = cropDragStartRect ?? draftCrop
         let dx = Double(translation.width / imageSize.width)
@@ -378,14 +450,26 @@ extension FilmRollViewModel {
         return Double(dims.width) / Double(max(dims.height, 1))
     }
 
-    private func targetAspectRatio(for item: FilmItem, aspect: CropAspect) -> Double? {
+    /// Resolves orientation-aware crop target aspect ratio (`width / height`) for a post-rotation display size.
+    nonisolated public static func resolvedAspectRatio(
+        _ aspect: CropAspect,
+        displayWidth: Int,
+        displayHeight: Int
+    ) -> Double? {
+        let isLandscape = displayWidth >= displayHeight
         switch aspect {
         case .free: return nil
-        case .r3_2: return 3.0 / 2.0
-        case .r4_5: return 4.0 / 5.0
-        case .r1_1: return 1.0
-        case .original: return postRotationAspect(for: item)
+        case .threeTwo: return isLandscape ? (3.0 / 2.0) : (2.0 / 3.0)
+        case .fourThree: return isLandscape ? (4.0 / 3.0) : (3.0 / 4.0)
+        case .sixSeven: return isLandscape ? (7.0 / 6.0) : (6.0 / 7.0)
+        case .oneOne: return 1.0
+        case .fourFive: return isLandscape ? (5.0 / 4.0) : (4.0 / 5.0)
         }
+    }
+
+    private func targetAspectRatio(for item: FilmItem, aspect: CropAspect) -> Double? {
+        let dims = outputDimensions(for: item, scale: 1.0, ignoreCrop: true)
+        return Self.resolvedAspectRatio(aspect, displayWidth: dims.width, displayHeight: dims.height)
     }
 
     nonisolated static func fitAspectCrop(base: CropRect, targetRatio: Double, imageAspect: Double) -> CropRect {
@@ -526,19 +610,45 @@ extension FilmRollViewModel {
         isPickingNeutral.toggle()
     }
 
+    /// Toggles Linear (gamma 1.0) scanner TIFF decoding for untagged raw scanner TIFFs (undoable + updates Roll Analysis).
+    public func setLinearInput(_ enabled: Bool, for itemID: UUID) {
+        guard let item = items.first(where: { $0.id == itemID }),
+              item.canToggleLinearInput,
+              item.recipe.linearInput != enabled else {
+            return
+        }
+        performEdit(on: [item]) {
+            item.recipe.linearInput = enabled
+            recomputeStats(for: item)
+        }
+        statusBannerMessage = enabled
+            ? "Linear input (γ 1.0) ON · untagged linear scanner TIFF decoding"
+            : "Linear input OFF · standard sRGB gamma decoding"
+    }
+
     /// Samples a 9x9 median linear patch at normalized display coords `(u, v)` and solves `(temperature, tint)` for neutral WB.
     public func sampleNeutralWhiteBalanceAtNormalizedPoint(u: Double, v: Double) {
         guard let item = selectedItem else { return }
         isPickingNeutral = false
-        let src = Self.sourceCoordinates(u: u, v: v, recipe: item.recipe, ignoreCrop: isCropping)
         let useFull = item.hasFullPixels
+        let srcW = useFull ? item.fullWidth : item.analysisWidth
+        let srcH = useFull ? item.fullHeight : item.analysisHeight
+        let src = Self.displayUVToSourceUV(
+            u: u,
+            v: v,
+            srcWidth: srcW,
+            srcHeight: srcH,
+            recipe: item.recipe,
+            ignoreCrop: isCropping
+        )
         guard let sampled = RollAnalyzer.sampleSourcePatchMedian(
-            width: useFull ? item.fullWidth : item.analysisWidth,
-            height: useFull ? item.fullHeight : item.analysisHeight,
+            width: srcW,
+            height: srcH,
             pixelsSRGBA: useFull ? item.fullPixelsRGBA : item.analysisPixelsRGBA,
             normalizedU: src.u,
             normalizedV: src.v,
-            radius: 4
+            radius: 4,
+            linearInput: item.recipe.linearInput
         ) else {
             statusBannerMessage = "Could not sample that spot. Click a neutral grey or white surface."
             return
@@ -577,7 +687,7 @@ extension FilmRollViewModel {
         triggerPreviewRender()
     }
 
-    /// Recomputes frame stats for the current film-base choice, keeping any fitted reference.
+    /// Recomputes frame stats for the current film-base & linear-input choice, keeping any fitted reference.
     /// Uses fullPixelsRGBA when resident so medians match RAWDecoder.loadFilmItem exactly.
     private func recomputeStats(for item: FilmItem) {
         let r = item.recipe
@@ -586,7 +696,8 @@ extension FilmRollViewModel {
             width: useFull ? item.fullWidth : item.analysisWidth,
             height: useFull ? item.fullHeight : item.analysisHeight,
             pixelsSRGBA: useFull ? item.fullPixelsRGBA : item.analysisPixelsRGBA,
-            customBase: r.hasCustomFilmBase ? SIMD3<Float>(r.customFilmBaseR, r.customFilmBaseG, r.customFilmBaseB) : nil
+            customBase: r.hasCustomFilmBase ? SIMD3<Float>(r.customFilmBaseR, r.customFilmBaseG, r.customFilmBaseB) : nil,
+            linearInput: r.linearInput
         )
         let old = item.frameStats
         stats.hasFittedReference = old.hasFittedReference
@@ -617,17 +728,27 @@ extension FilmRollViewModel {
         return nil
     }
 
-    /// (u, v) are normalized coordinates in the *displayed* (rotated/flipped/cropped) preview.
+    /// (u, v) are normalized coordinates in the *displayed* (cropped/straightened/flipped/rotated) preview.
     public func sampleFilmBaseAtNormalizedPoint(u: Double, v: Double) {
         guard let item = selectedItem else { return }
-        let src = Self.sourceCoordinates(u: u, v: v, recipe: item.recipe, ignoreCrop: isCropping)
         let useFull = item.hasFullPixels
+        let srcW = useFull ? item.fullWidth : item.analysisWidth
+        let srcH = useFull ? item.fullHeight : item.analysisHeight
+        let src = Self.displayUVToSourceUV(
+            u: u,
+            v: v,
+            srcWidth: srcW,
+            srcHeight: srcH,
+            recipe: item.recipe,
+            ignoreCrop: isCropping
+        )
         let sampled = RollAnalyzer.sampleFilmBase(
-            width: useFull ? item.fullWidth : item.analysisWidth,
-            height: useFull ? item.fullHeight : item.analysisHeight,
+            width: srcW,
+            height: srcH,
             pixelsSRGBA: useFull ? item.fullPixelsRGBA : item.analysisPixelsRGBA,
             normalizedU: src.u,
-            normalizedV: src.v
+            normalizedV: src.v,
+            linearInput: item.recipe.linearInput
         )
         if let rejection = Self.validateFilmBaseSample(sampled) {
             isPickingFilmBase = false
@@ -645,17 +766,19 @@ extension FilmRollViewModel {
         statusBannerMessage = String(format: "Sampled Film Base RGB: (%.3f, %.3f, %.3f) · Sync Roll to apply it to every frame", sampled.x, sampled.y, sampled.z)
     }
 
-    /// Inverse of the shader's crop + display-horizontal-flip-then-rotate mapping.
-    nonisolated static func sourceCoordinates(
+    /// Exact inverse of the shader's crop + auto-inscribed straighten + display-horizontal-flip-then-rotate mapping.
+    nonisolated public static func displayUVToSourceUV(
         u: Double,
         v: Double,
+        srcWidth: Int,
+        srcHeight: Int,
         recipe: FilmEditRecipe,
         ignoreCrop: Bool = false
     ) -> (u: Double, v: Double) {
         let clampedU = min(max(u, 0), 1)
         let clampedV = min(max(v, 0), 1)
-        let cu: Double
-        let cv: Double
+        var cu: Double
+        var cv: Double
         if !ignoreCrop, let crop = recipe.crop?.normalized() {
             cu = crop.x + clampedU * crop.w
             cv = crop.y + clampedV * crop.h
@@ -663,17 +786,51 @@ extension FilmRollViewModel {
             cu = clampedU
             cv = clampedV
         }
+
+        let turns = ((recipe.rotationQuarterTurns % 4) + 4) % 4
+        let deg = recipe.straightenDegrees.isFinite ? min(max(recipe.straightenDegrees, -10.0), 10.0) : 0.0
+        if abs(deg) > 1e-4 {
+            let dispW = (turns % 2 == 1) ? max(srcHeight, 1) : max(srcWidth, 1)
+            let dispH = (turns % 2 == 1) ? max(srcWidth, 1) : max(srcHeight, 1)
+            let dw = Double(dispW)
+            let dh = Double(dispH)
+            let theta = deg * .pi / 180.0
+            let cosT = cos(theta)
+            let sinT = sin(theta)
+            let inscribeScale = MetalFilmProcessor.computeStraightenInscribeScale(
+                dispW: dispW,
+                dispH: dispH,
+                straightenDegrees: deg
+            )
+            let dx = (cu - 0.5) * dw / inscribeScale
+            let dy = (cv - 0.5) * dh / inscribeScale
+            let sx =  dx * cosT + dy * sinT
+            let sy = -dx * sinT + dy * cosT
+            cu = min(max(0.5 + sx / dw, 0.0), 1.0)
+            cv = min(max(0.5 + sy / dh, 0.0), 1.0)
+        }
+
         let fu = recipe.flipHorizontal ? (1.0 - cu) : cu
         let fv = cv
         let su: Double
         let sv: Double
-        switch ((recipe.rotationQuarterTurns % 4) + 4) % 4 {
+        switch turns {
         case 1: su = fv; sv = 1.0 - fu
         case 2: su = 1.0 - fu; sv = 1.0 - fv
         case 3: su = 1.0 - fv; sv = fu
         default: su = fu; sv = fv
         }
         return (min(max(su, 0), 1), min(max(sv, 0), 1))
+    }
+
+    /// Backwards-compatible helper (for un-straightened coordinate mapping).
+    nonisolated static func sourceCoordinates(
+        u: Double,
+        v: Double,
+        recipe: FilmEditRecipe,
+        ignoreCrop: Bool = false
+    ) -> (u: Double, v: Double) {
+        displayUVToSourceUV(u: u, v: v, srcWidth: 3, srcHeight: 2, recipe: recipe, ignoreCrop: ignoreCrop)
     }
 
     public func resetFilmBaseToAuto() {
@@ -767,7 +924,8 @@ extension FilmRollViewModel {
 
     /// Copies conversion + adjustment settings into `target` (geometry stays per-frame).
     /// The film base is copied only when the source has a custom (eyedropper) base.
-    private func applySharedSettings(from src: FilmEditRecipe, to item: FilmItem) {
+    /// `linearInput` is copied only when BOTH source and target are manually toggleable TIFFs (never from RAW/JPEG or onto auto-linearized ICC TIFFs).
+    private func applySharedSettings(from src: FilmEditRecipe, sourceCanToggleLinear: Bool, to item: FilmItem) {
         var r = item.recipe
         r.isConverted = src.isConverted
         r.conversionModel = src.conversionModel
@@ -802,13 +960,19 @@ extension FilmRollViewModel {
             r.customFilmBaseG = src.customFilmBaseG
             r.customFilmBaseB = src.customFilmBaseB
         }
+        let transferLinear = sourceCanToggleLinear && item.canToggleLinearInput
+        let linearChanged = transferLinear && (r.linearInput != src.linearInput)
+        if transferLinear {
+            r.linearInput = src.linearInput
+        }
         item.recipe = r
-        if baseChanged { recomputeStats(for: item) }
+        if baseChanged || linearChanged { recomputeStats(for: item) }
     }
 
     public func copySettings() {
         guard let item = selectedItem else { return }
         copiedRecipe = item.recipe
+        copiedRecipeFromLinearToggleableTIFF = item.canToggleLinearInput
         statusBannerMessage = "Copied settings from \(item.title) • ⇧⌘V to paste onto selected frames"
     }
 
@@ -818,8 +982,9 @@ extension FilmRollViewModel {
             return
         }
         let targets = selectionTargets
+        let sourceLinearToggleable = copiedRecipeFromLinearToggleableTIFF
         performEdit(on: targets) {
-            for item in targets { applySharedSettings(from: src, to: item) }
+            for item in targets { applySharedSettings(from: src, sourceCanToggleLinear: sourceLinearToggleable, to: item) }
         }
         statusBannerMessage = "Pasted settings onto \(targets.count) frame(s)"
     }
@@ -828,13 +993,14 @@ extension FilmRollViewModel {
     public func syncCurrentSettingsToEntireRoll() {
         guard let source = selectedItem else { return }
         let src = source.recipe
+        let sourceLinearToggleable = source.canToggleLinearInput
         let targets = batchTargets.filter { $0.id != source.id }
         guard !targets.isEmpty else {
             statusBannerMessage = "Nothing to sync · import more frames or select several"
             return
         }
         performEdit(on: targets) {
-            for item in targets { applySharedSettings(from: src, to: item) }
+            for item in targets { applySharedSettings(from: src, sourceCanToggleLinear: sourceLinearToggleable, to: item) }
         }
         let scope = selectionTargets.count > 1 ? "\(targets.count) selected frame(s)" : "all \(items.count) frames"
         statusBannerMessage = "Synced \(source.title)'s settings to \(scope)"

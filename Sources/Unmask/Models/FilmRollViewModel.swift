@@ -98,23 +98,25 @@ public enum ExportFormat: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-/// Interactive crop aspect-ratio presets.
+/// Interactive crop aspect-ratio presets (orientation-aware for 3:2, 4:3, 6:7, and 4:5).
 public enum CropAspect: String, CaseIterable, Identifiable {
     case free
-    case r3_2
-    case r4_5
-    case r1_1
-    case original
+    case threeTwo
+    case fourThree
+    case sixSeven
+    case oneOne
+    case fourFive
 
     public var id: String { rawValue }
 
     public var label: String {
         switch self {
         case .free: return "Free"
-        case .r3_2: return "3:2"
-        case .r4_5: return "4:5"
-        case .r1_1: return "1:1"
-        case .original: return "Original"
+        case .threeTwo: return "3:2"
+        case .fourThree: return "4:3"
+        case .sixSeven: return "6:7"
+        case .oneOne: return "1:1"
+        case .fourFive: return "4:5"
         }
     }
 }
@@ -189,6 +191,8 @@ public final class FilmRollViewModel: ObservableObject {
     @Published public var holdingBeforePreview: Bool = false
     @Published public var isCropping: Bool = false
     @Published public var draftCrop: CropRect = .full
+    @Published public var draftStraighten: Double = 0.0
+    @Published public var isAdjustingStraighten: Bool = false
     @Published public var cropAspect: CropAspect = .free
     @Published public var zoomScale: CGFloat = 1.0
     @Published public var isDropTargeted: Bool = false
@@ -282,6 +286,8 @@ public final class FilmRollViewModel: ObservableObject {
 
     var cropDragStartRect: CropRect?
     var cropDragHandle: CropDragHandle?
+    var cropPresetBase: CropRect?
+    var copiedRecipeFromLinearToggleableTIFF: Bool = false
 
     /// Most-recently-viewed frames whose 2560px preview buffers stay in memory (most recent last)
     var residentOrder: [UUID] = []
@@ -463,9 +469,12 @@ public final class FilmRollViewModel: ObservableObject {
         holdingBeforePreview = false
         isCropping = false
         draftCrop = .full
+        draftStraighten = 0.0
+        isAdjustingStraighten = false
         cropAspect = .free
         cropDragStartRect = nil
         cropDragHandle = nil
+        cropPresetBase = nil
         sizeSampleTask?.cancel()
         sizeSamples.removeAll()
         lastFormatSamples.removeAll()
@@ -670,8 +679,11 @@ public final class FilmRollViewModel: ObservableObject {
         holdingBeforePreview = false
         if changed && isCropping {
             isCropping = false
+            draftStraighten = 0.0
+            isAdjustingStraighten = false
             cropDragStartRect = nil
             cropDragHandle = nil
+            cropPresetBase = nil
         }
         touchResident(item.id)
         if !item.hasFullPixels {
@@ -733,8 +745,8 @@ public final class FilmRollViewModel: ObservableObject {
         }
 
         switch event.keyCode {
-        case 36, 76: // Return / Enter applies crop while cropping
-            guard isCropping, !sliderFocused, flags.isEmpty else { return false }
+        case 36, 76: // Return / Enter applies crop while cropping (including right after dragging the Straighten slider)
+            guard isCropping, flags.isEmpty else { return false }
             applyCrop()
             return true
         case 123: // ←

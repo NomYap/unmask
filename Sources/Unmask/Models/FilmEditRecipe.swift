@@ -221,10 +221,14 @@ public struct FilmEditRecipe: Codable, Equatable {
     /// Color Saturation (-100 to +100)
     public var saturation: Double = 0.0
 
-    // Geometry
+    // Geometry & Input Encoding
     public var flipHorizontal: Bool = false
     public var rotationQuarterTurns: Int = 0
     public var crop: CropRect? = nil
+    /// Fine tilt straightening in degrees (-10.0 to +10.0, clockwise positive, auto-inscribed).
+    public var straightenDegrees: Double = 0.0
+    /// True for untagged gamma-1.0 linear scanner TIFFs (skips sRGB linearization).
+    public var linearInput: Bool = false
 
     // Optional fitted exponents & levels from a reference positive image (`fit_exponents`)
     public var hasFittedReference: Bool = false
@@ -240,7 +244,7 @@ public struct FilmEditRecipe: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case isConverted, conversionModel, hasCustomFilmBase, customFilmBaseR, customFilmBaseG, customFilmBaseB
         case refExponent, exposure, contrast, highlights, shadows, blacks, sharpness
-        case temperature, tint, saturation, flipHorizontal, rotationQuarterTurns, crop
+        case temperature, tint, saturation, flipHorizontal, rotationQuarterTurns, crop, straightenDegrees, linearInput
         case hasFittedReference, fittedExpR, fittedExpG, fittedExpB, fittedLevelR, fittedLevelG, fittedLevelB
     }
 
@@ -276,6 +280,9 @@ public struct FilmEditRecipe: Codable, Equatable {
         let rawTurns = (try? c.decodeIfPresent(Int.self, forKey: .rotationQuarterTurns)) ?? d.rotationQuarterTurns
         rotationQuarterTurns = ((rawTurns % 4) + 4) % 4
         crop = (try? c.decodeIfPresent(CropRect.self, forKey: .crop))?.normalized()
+        let rawStraighten = finiteDouble(.straightenDegrees, fallback: d.straightenDegrees)
+        straightenDegrees = min(max(rawStraighten, -10.0), 10.0)
+        linearInput = (try? c.decodeIfPresent(Bool.self, forKey: .linearInput)) ?? d.linearInput
         hasFittedReference = (try? c.decodeIfPresent(Bool.self, forKey: .hasFittedReference)) ?? d.hasFittedReference
         fittedExpR = finiteFloat(.fittedExpR, fallback: d.fittedExpR)
         fittedExpG = finiteFloat(.fittedExpG, fallback: d.fittedExpG)

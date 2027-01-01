@@ -44,6 +44,84 @@ public enum RAWDecoder {
         return CIContext(options: opts)
     }()
 
+    /// Bounds-checked ICC v2/v4 TRC parser matching Web Studio's `isLinearICCProfile`:
+    /// detects gamma ~1.0 linear ICC profiles (`curv` count 0, count 1 u8Fixed8 in [0.98, 1.05],
+    /// LittleCMS/ImageMagick 2-entry identity `[0, 65535]`, and `para` type 0 with `g` in [0.98, 1.05])
+    /// across `rTRC`/`gTRC`/`bTRC` (or grayscale `kTRC`).
+    public static func isLinearICCProfile(_ data: Data) -> Bool {
+        data.withUnsafeBytes { buf in
+            let len = buf.count
+            guard len >= 132 else { return false }
+
+            func u16BE(_ off: Int) -> UInt16 {
+                (UInt16(buf[off]) << 8) | UInt16(buf[off + 1])
+            }
+            func u32BE(_ off: Int) -> UInt32 {
+                (UInt32(buf[off]) << 24)
+                    | (UInt32(buf[off + 1]) << 16)
+                    | (UInt32(buf[off + 2]) << 8)
+                    | UInt32(buf[off + 3])
+            }
+            func i32BE(_ off: Int) -> Int32 {
+                Int32(bitPattern: u32BE(off))
+            }
+            func sig(_ off: Int) -> String {
+                String(bytes: [buf[off], buf[off + 1], buf[off + 2], buf[off + 3]], encoding: .ascii) ?? ""
+            }
+
+            let tagCount = Int(u32BE(128))
+            guard tagCount > 0, tagCount <= 4096, 132 + tagCount * 12 <= len else { return false }
+
+            var trcs: [String: (off: Int, size: Int)] = [:]
+            for i in 0..<tagCount {
+                let entry = 132 + i * 12
+                let tagSig = sig(entry)
+                if tagSig == "rTRC" || tagSig == "gTRC" || tagSig == "bTRC" || tagSig == "kTRC" {
+                    let off = Int(u32BE(entry + 4))
+                    let size = Int(u32BE(entry + 8))
+                    trcs[tagSig] = (off, size)
+                }
+            }
+
+            func isLinearTRC(_ ref: (off: Int, size: Int)) -> Bool {
+                let off = ref.off
+                let size = ref.size
+                guard off >= 128, size >= 12, off + size <= len else { return false }
+                let typeSig = sig(off)
+                if typeSig == "curv" {
+                    let cnt = Int(u32BE(off + 8))
+                    if cnt == 0 { return true }
+                    if cnt == 1 {
+                        guard size >= 14 else { return false }
+                        let gamma = Double(u16BE(off + 12)) / 256.0
+                        return gamma >= 0.98 && gamma <= 1.05
+                    }
+                    if cnt == 2 {
+                        guard size >= 16 else { return false }
+                        return u16BE(off + 12) == 0 && u16BE(off + 14) == 65535
+                    }
+                    return false
+                }
+                if typeSig == "para" {
+                    guard size >= 16 else { return false }
+                    let funcType = u16BE(off + 8)
+                    guard funcType == 0 else { return false }
+                    let g = Double(i32BE(off + 12)) / 65536.0
+                    return g >= 0.98 && g <= 1.05
+                }
+                return false
+            }
+
+            if let r = trcs["rTRC"], let g = trcs["gTRC"], let b = trcs["bTRC"] {
+                return isLinearTRC(r) && isLinearTRC(g) && isLinearTRC(b)
+            }
+            if let k = trcs["kTRC"] {
+                return isLinearTRC(k)
+            }
+            return false
+        }
+    }
+
     /// Decodes a RAW (.NEF, .CR3, .ARW, .DNG) in true unclipped extended linear light via CIRAWFilter,
     /// or a standard image file (TIFF, PNG, JPEG, HEIC) with full EXIF orientation and 32-bit float precision.
     /// Thread-safe: may be called concurrently from background queues.
@@ -61,6 +139,7 @@ public enum RAWDecoder {
             var analysisW = 0
             var analysisH = 0
             var analysisPixels: [Float] = []
+            var hasAutoLinearizedICC = false
 
             // 1. Prefer CIRAWFilter for camera RAW files (.NEF, .CR3, .ARW, .DNG, etc.)
             //    Disabling boostAmount & gamutMapping prevents Apple's default tone curve from clipping the C-41 orange mask.
@@ -97,6 +176,7 @@ public enum RAWDecoder {
                 analysisW = std.analysisWidth
                 analysisH = std.analysisHeight
                 analysisPixels = std.analysisPixelsSRGBA
+                hasAutoLinearizedICC = std.hasAutoLinearizedICC
             } else {
                 return nil
             }
@@ -125,6 +205,7 @@ public enum RAWDecoder {
                 isSyntheticSample: false,
                 fileFormatBadge: badge,
                 dimensionsDescription: dimDesc,
+                hasAutoLinearizedICC: hasAutoLinearizedICC,
                 nativeWidth: origW,
                 nativeHeight: origH,
                 fullWidth: fullW,
@@ -216,7 +297,8 @@ public enum RAWDecoder {
     ) -> (
         fullPixelsSRGBA: [Float], fullWidth: Int, fullHeight: Int,
         analysisPixelsSRGBA: [Float], analysisWidth: Int, analysisHeight: Int,
-        nativeWidth: Int, nativeHeight: Int
+        nativeWidth: Int, nativeHeight: Int,
+        hasAutoLinearizedICC: Bool
     )? {
         autoreleasepool {
             let sourceOptions: [CFString: Any] = [
@@ -243,6 +325,11 @@ public enum RAWDecoder {
                 return nil
             }
 
+            let hasAutoLinearizedICC: Bool = {
+                guard let iccCF = validCGImage.colorSpace?.copyICCData() else { return false }
+                return isLinearICCProfile(iccCF as Data)
+            }()
+
             let swapped = orientationSwapsAxes(orient)
             let origW = swapped ? validCGImage.height : validCGImage.width
             let origH = swapped ? validCGImage.width : validCGImage.height
@@ -258,7 +345,7 @@ public enum RAWDecoder {
             // Resample directly from full CGImage with high-quality CoreGraphics filter (alias-free thumbnails & stats)
             let analysisPixels = extractFloatRGBA(from: validCGImage, orientation: orient, width: analysisW, height: analysisH)
 
-            return (fullPixels, fullW, fullH, analysisPixels, analysisW, analysisH, origW, origH)
+            return (fullPixels, fullW, fullH, analysisPixels, analysisW, analysisH, origW, origH, hasAutoLinearizedICC)
         }
     }
 

@@ -228,15 +228,18 @@ extension FilmRollViewModel {
                     guard !flag.isCancelled else { return nil }
                     guard let item = RAWDecoder.loadFilmItem(from: url) else { return nil }
                     guard !flag.isCancelled else { return nil }
-                    // If a saved sidecar specifies a custom film base, reflect it in frameStats right away
-                    if item.recipe.hasCustomFilmBase {
-                        let custom = SIMD3<Float>(item.recipe.customFilmBaseR, item.recipe.customFilmBaseG, item.recipe.customFilmBaseB)
+                    // If a saved sidecar specifies a custom film base or linear TIFF input, reflect it in frameStats right away
+                    if item.recipe.hasCustomFilmBase || item.recipe.linearInput {
+                        let custom: SIMD3<Float>? = item.recipe.hasCustomFilmBase
+                            ? SIMD3<Float>(item.recipe.customFilmBaseR, item.recipe.customFilmBaseG, item.recipe.customFilmBaseB)
+                            : nil
                         let useFull = item.hasFullPixels
                         item.frameStats = RollAnalyzer.analyzeFrame(
                             width: useFull ? item.fullWidth : item.analysisWidth,
                             height: useFull ? item.fullHeight : item.analysisHeight,
                             pixelsSRGBA: useFull ? item.fullPixelsRGBA : item.analysisPixelsRGBA,
-                            customBase: custom
+                            customBase: custom,
+                            linearInput: item.recipe.linearInput
                         )
                     }
                     guard !flag.isCancelled else { return nil }
@@ -342,6 +345,7 @@ extension FilmRollViewModel {
         var previewRecipe = item.recipe
         let showingBefore = holdingBeforePreview
         let uncroppedForCropUI = isCropping
+        if uncroppedForCropUI { previewRecipe.straightenDegrees = draftStraighten }
         if showingBefore { previewRecipe.isConverted = false }
         let previewSnap = item.renderSnapshot(recipe: previewRecipe)
         let thumbSnap: FilmItem? = (showingBefore || uncroppedForCropUI) ? nil : item.thumbnailSnapshot()

@@ -39,12 +39,14 @@ public struct ShaderUniforms {
     public var tonal: SIMD4<Float> = .zero
     /// x: blacks, y: temperature, z: tint, w: saturation
     public var color: SIMD4<Float> = .zero
-    /// x: inputIsLinear (1 or 0), y: autoPreviewSharp (0..0.15), z: isNeutralSilverBW (1 or 0), w: 0
+    /// x: inputIsLinear (1 or 0), y: autoPreviewSharp (0..0.15), z: isNeutralSilverBW (1 or 0), w: linearInput (1 or 0)
     public var flags: SIMD4<Float> = .zero
     /// x: conversionModel (0=Colour, 1=Soft, 2=B&W), y: isConverted, z: flipHorizontal, w: rotationQuarterTurns
     public var modes: SIMD4<Int32> = .zero
     /// x: cropX, y: cropY, z: cropW, w: cropH (post-rotation, post-flip normalized [0..1])
     public var cropRect: SIMD4<Float> = SIMD4<Float>(0, 0, 1, 1)
+    /// x: cos(theta), y: sin(theta), z: inscribeScale, w: active (1 or 0)
+    public var straighten: SIMD4<Float> = SIMD4<Float>(1, 0, 1, 0)
 }
 
 public final class MetalFilmProcessor {
@@ -77,6 +79,18 @@ public final class MetalFilmProcessor {
         } else {
             self.computePipeline = nil
         }
+    }
+
+    /// Computes the exact auto-inscribed uniform scale factor so rotating a `(dispW x dispH)` frame
+    /// by `straightenDegrees` never reveals black corner triangles. Returns `1.0` at `0°`.
+    public static func computeStraightenInscribeScale(dispW: Int, dispH: Int, straightenDegrees: Double) -> Double {
+        let deg = straightenDegrees.isFinite ? min(max(straightenDegrees, -10.0), 10.0) : 0.0
+        guard abs(deg) > 1e-4, dispW > 0, dispH > 0 else { return 1.0 }
+        let theta = deg * .pi / 180.0
+        let cosAbs = abs(cos(theta))
+        let sinAbs = abs(sin(theta))
+        let aspect = Double(dispW) / Double(dispH)
+        return max(cosAbs + aspect * sinAbs, cosAbs + (1.0 / aspect) * sinAbs)
     }
 
     @inline(__always)
@@ -187,7 +201,7 @@ public final class MetalFilmProcessor {
             inputIsLinear ? 1.0 : 0.0,
             Self.finite(autoPreviewSharp, fallback: 0.0, min: 0.0, max: 0.5),
             neutralBW ? 1.0 : 0.0,
-            0.0
+            recipe.linearInput ? 1.0 : 0.0
         )
 
         let modelIdx: Int32
@@ -214,6 +228,14 @@ public final class MetalFilmProcessor {
             )
         } else {
             u.cropRect = SIMD4<Float>(0.0, 0.0, 1.0, 1.0)
+        }
+
+        let clampedDeg = recipe.straightenDegrees.isFinite ? min(max(recipe.straightenDegrees, -10.0), 10.0) : 0.0
+        if abs(clampedDeg) > 1e-4 {
+            let theta = clampedDeg * .pi / 180.0
+            u.straighten = SIMD4<Float>(Float(cos(theta)), Float(sin(theta)), 1.0, 1.0)
+        } else {
+            u.straighten = SIMD4<Float>(1.0, 0.0, 1.0, 0.0)
         }
         return u
     }
@@ -336,8 +358,11 @@ public final class MetalFilmProcessor {
                 inputIsLinear = false
             }
 
+            // Export always writes a converted positive so negative preview state never leaks to disk
+            var exportRecipe = item.recipe
+            exportRecipe.isConverted = true
             let uniforms = buildUniforms(
-                recipe: item.recipe,
+                recipe: exportRecipe,
                 stats: activeStats,
                 inputIsLinear: inputIsLinear,
                 autoPreviewSharp: 0.0
@@ -458,6 +483,17 @@ public final class MetalFilmProcessor {
         let turns = Int(uniforms.modes.w)
         let rotWidth = (turns % 2 == 1) ? srcHeight : srcWidth
         let rotHeight = (turns % 2 == 1) ? srcWidth : srcHeight
+
+        var resolvedUniforms = uniforms
+        if resolvedUniforms.straighten.w > 0.5 {
+            let cosAbs = abs(Double(resolvedUniforms.straighten.x))
+            let sinAbs = abs(Double(resolvedUniforms.straighten.y))
+            let aspect = Double(rotWidth) / Double(max(rotHeight, 1))
+            let inscribeScale = max(cosAbs + aspect * sinAbs, cosAbs + (1.0 / aspect) * sinAbs)
+            resolvedUniforms.straighten.z = Float(inscribeScale)
+        } else {
+            resolvedUniforms.straighten = SIMD4<Float>(1.0, 0.0, 1.0, 0.0)
+        }
         let cropW = min(max(Double(uniforms.cropRect.z), 0.05), 1.0)
         let cropH = min(max(Double(uniforms.cropRect.w), 0.05), 1.0)
         let isFullCrop = uniforms.cropRect.x <= 0.001 && uniforms.cropRect.y <= 0.001
@@ -518,7 +554,7 @@ public final class MetalFilmProcessor {
                     encoder.setComputePipelineState(pipeline)
                     encoder.setTexture(inTexture, index: 0)
                     encoder.setTexture(outTexture, index: 1)
-                    var mutableUniforms = uniforms
+                    var mutableUniforms = resolvedUniforms
                     encoder.setBytes(&mutableUniforms, length: MemoryLayout<ShaderUniforms>.stride, index: 0)
 
                     let w = pipeline.threadExecutionWidth
@@ -557,7 +593,7 @@ public final class MetalFilmProcessor {
                 srcHeight: srcHeight,
                 outWidth: outWidth,
                 outHeight: outHeight,
-                uniforms: uniforms,
+                uniforms: resolvedUniforms,
                 outputPtr: UnsafeMutableBufferPointer(start: ptr, count: countU16)
             )
             outData = buf
@@ -677,6 +713,11 @@ public final class MetalFilmProcessor {
         let isConverted = (u.modes.y != 0)
         let model = Int(u.modes.x)
         let inputIsLin = (u.flags.x > 0.5)
+        let recipeLinInput = (u.flags.w > 0.5)
+        let straightenActive = (u.straighten.w > 0.5)
+        let cosT = u.straighten.x
+        let sinT = u.straighten.y
+        let inscribeScale = max(u.straighten.z, 1.0)
         let userSharp = u.fittedLevels.w
         let sharpGain = userSharp >= 0
             ? (u.flags.y + userSharp * 0.55)
@@ -712,11 +753,38 @@ public final class MetalFilmProcessor {
         }
 
         @inline(__always)
-        func readNeg(_ x: Int, _ y: Int) -> SIMD3<Float> {
+        func decodeNegCPU(_ raw: SIMD3<Float>) -> SIMD3<Float> {
+            if inputIsLin { return safeFinite(raw) }
+            if recipeLinInput { return simd_max(safeFinite(raw), .zero) }
+            return SIMD3<Float>(RollAnalyzer.srgbToLin(raw.x), RollAnalyzer.srgbToLin(raw.y), RollAnalyzer.srgbToLin(raw.z))
+        }
+
+        @inline(__always)
+        func readRaw(_ x: Int, _ y: Int) -> SIMD3<Float> {
             let idx = (y * srcWidth + x) * 4
-            let r = inputFloats[idx], g = inputFloats[idx + 1], b = inputFloats[idx + 2]
-            if inputIsLin { return safeFinite(SIMD3<Float>(r, g, b)) }
-            return SIMD3<Float>(RollAnalyzer.srgbToLin(r), RollAnalyzer.srgbToLin(g), RollAnalyzer.srgbToLin(b))
+            return SIMD3<Float>(inputFloats[idx], inputFloats[idx + 1], inputFloats[idx + 2])
+        }
+
+        @inline(__always)
+        func readNeg(_ x: Int, _ y: Int) -> SIMD3<Float> {
+            decodeNegCPU(readRaw(x, y))
+        }
+
+        @inline(__always)
+        func sampleBilinearRaw(_ px: Float, _ py: Float) -> SIMD3<Float> {
+            let x0 = min(max(Int(floorf(px)), 0), srcWidth - 1)
+            let y0 = min(max(Int(floorf(py)), 0), srcHeight - 1)
+            let x1 = min(x0 + 1, srcWidth - 1)
+            let y1 = min(y0 + 1, srcHeight - 1)
+            let fx = min(max(px - Float(x0), 0.0), 1.0)
+            let fy = min(max(py - Float(y0), 0.0), 1.0)
+            let c00 = readRaw(x0, y0)
+            let c10 = readRaw(x1, y0)
+            let c01 = readRaw(x0, y1)
+            let c11 = readRaw(x1, y1)
+            let top = c00 + (c10 - c00) * fx
+            let bot = c01 + (c11 - c01) * fx
+            return top + (bot - top) * fy
         }
 
         @inline(__always)
@@ -773,6 +841,8 @@ public final class MetalFilmProcessor {
         let outHf = Float(outHeight)
         let rotWf = Float(rotWidth)
         let rotHf = Float(rotHeight)
+        let srcWf = Float(srcWidth)
+        let srcHf = Float(srcHeight)
 
         for gidY in 0..<outHeight {
             let outV = (Float(gidY) + 0.5) / outHf
@@ -781,30 +851,60 @@ public final class MetalFilmProcessor {
             for gidX in 0..<outWidth {
                 let outU = (Float(gidX) + 0.5) / outWf
                 let fullU = u.cropRect.x + outU * u.cropRect.z
-                let fullX = min(max(Int(floorf(fullU * rotWf)), 0), rotWidth - 1)
 
-                // Flip display-horizontally FIRST so "Flip Horizontal" always mirrors left<->right regardless of rotation
-                let gx = flip ? ((rotWidth - 1) - fullX) : fullX
-                let gy = fullY
-                var sx = gx
-                var sy = gy
-                if turns == 1 {
-                    sx = gy; sy = (srcHeight - 1) - gx
-                } else if turns == 2 {
-                    sx = (srcWidth - 1) - gx; sy = (srcHeight - 1) - gy
-                } else if turns == 3 {
-                    sx = (srcWidth - 1) - gy; sy = gx
+                let rawPixel: SIMD3<Float>
+                let sx: Int
+                let sy: Int
+                if straightenActive {
+                    let dx = (fullU - 0.5) * rotWf / inscribeScale
+                    let dy = (fullV - 0.5) * rotHf / inscribeScale
+                    let sxDisp =  dx * cosT + dy * sinT
+                    let syDisp = -dx * sinT + dy * cosT
+                    let uDisp = min(max(0.5 + sxDisp / rotWf, 0.0), 1.0)
+                    let vDisp = min(max(0.5 + syDisp / rotHf, 0.0), 1.0)
+                    let fu = flip ? (1.0 - uDisp) : uDisp
+                    let fv = vDisp
+                    let texU: Float
+                    let texV: Float
+                    if turns == 1 {
+                        texU = fv; texV = 1.0 - fu
+                    } else if turns == 2 {
+                        texU = 1.0 - fu; texV = 1.0 - fv
+                    } else if turns == 3 {
+                        texU = 1.0 - fv; texV = fu
+                    } else {
+                        texU = fu; texV = fv
+                    }
+                    let px = texU * srcWf - 0.5
+                    let py = texV * srcHf - 0.5
+                    rawPixel = sampleBilinearRaw(px, py)
+                    sx = min(max(Int(floorf(px + 0.5)), 0), srcWidth - 1)
+                    sy = min(max(Int(floorf(py + 0.5)), 0), srcHeight - 1)
+                } else {
+                    let fullX = min(max(Int(floorf(fullU * rotWf)), 0), rotWidth - 1)
+                    // Flip display-horizontally FIRST so "Flip Horizontal" always mirrors left<->right regardless of rotation
+                    let gx = flip ? ((rotWidth - 1) - fullX) : fullX
+                    let gy = fullY
+                    var ix = gx
+                    var iy = gy
+                    if turns == 1 {
+                        ix = gy; iy = (srcHeight - 1) - gx
+                    } else if turns == 2 {
+                        ix = (srcWidth - 1) - gx; iy = (srcHeight - 1) - gy
+                    } else if turns == 3 {
+                        ix = (srcWidth - 1) - gy; iy = gx
+                    }
+                    sx = min(max(ix, 0), srcWidth - 1)
+                    sy = min(max(iy, 0), srcHeight - 1)
+                    rawPixel = readRaw(sx, sy)
                 }
-                sx = min(max(sx, 0), srcWidth - 1)
-                sy = min(max(sy, 0), srcHeight - 1)
 
                 let oIdx = (gidY * outWidth + gidX) * 4
                 if !isConverted {
-                    let sIdx = (sy * srcWidth + sx) * 4
-                    var r = inputFloats[sIdx].isFinite ? inputFloats[sIdx] : 0.0
-                    var g = inputFloats[sIdx + 1].isFinite ? inputFloats[sIdx + 1] : 0.0
-                    var b = inputFloats[sIdx + 2].isFinite ? inputFloats[sIdx + 2] : 0.0
-                    if inputIsLin {
+                    var r = rawPixel.x.isFinite ? rawPixel.x : 0.0
+                    var g = rawPixel.y.isFinite ? rawPixel.y : 0.0
+                    var b = rawPixel.z.isFinite ? rawPixel.z : 0.0
+                    if inputIsLin || recipeLinInput {
                         r = RollAnalyzer.linToSrgb(r); g = RollAnalyzer.linToSrgb(g); b = RollAnalyzer.linToSrgb(b)
                     } else {
                         r = min(max(r, 0), 1); g = min(max(g, 0), 1); b = min(max(b, 0), 1)
@@ -816,7 +916,7 @@ public final class MetalFilmProcessor {
                     continue
                 }
 
-                let negLin = readNeg(sx, sy)
+                let negLin = decodeNegCPU(rawPixel)
                 var sharpenFactor: Float = 1.0
                 if doSharp {
                     let cL = max(simd_dot(simd_max(negLin, .zero), lw), 1e-4)
@@ -1002,6 +1102,8 @@ public final class MetalFilmProcessor {
         evalRec.flipHorizontal = false
         evalRec.rotationQuarterTurns = 0
         evalRec.crop = nil
+        evalRec.straightenDegrees = 0.0
+        evalRec.linearInput = false
 
         var u = buildUniforms(
             recipe: evalRec,
@@ -1211,9 +1313,10 @@ public final class MetalFilmProcessor {
         float4 fittedLevels; // fittedLevelR, fittedLevelG, fittedLevelB, sharpness
         float4 tonal;        // exposure, contrast, highlights, shadows
         float4 color;        // blacks, temperature, tint, saturation
-        float4 flags;        // inputIsLinear, autoPreviewSharp, isNeutralSilverBW, 0
+        float4 flags;        // inputIsLinear, autoPreviewSharp, isNeutralSilverBW, linearInput
         int4 modes;          // conversionModel, isConverted, flipHorizontal, rotationQuarterTurns
         float4 cropRect;     // cropX, cropY, cropW, cropH
+        float4 straighten;   // cosT, sinT, inscribeScale, active
     };
 
     inline float3 safeFinite(float3 x) {
@@ -1280,8 +1383,28 @@ public final class MetalFilmProcessor {
         return softShoulder(p, knee, 0.996f);
     }
 
-    inline float3 decodeNeg(float3 raw, float inputIsLinear) {
-        return (inputIsLinear > 0.5f) ? safeFinite(raw) : srgbToLinExtended(raw);
+    inline float3 decodeNeg(float3 raw, float inputIsLinear, float linearInput) {
+        if (inputIsLinear > 0.5f) return safeFinite(raw);
+        if (linearInput > 0.5f) return max(safeFinite(raw), float3(0.0f));
+        return srgbToLinExtended(raw);
+    }
+
+    inline float3 sampleBilinearTex(texture2d<float, access::read> inTex, float px, float py, uint inW, uint inH) {
+        int maxX = int(inW) - 1;
+        int maxY = int(inH) - 1;
+        int x0 = clamp(int(floor(px)), 0, maxX);
+        int y0 = clamp(int(floor(py)), 0, maxY);
+        int x1 = min(x0 + 1, maxX);
+        int y1 = min(y0 + 1, maxY);
+        float fx = clamp(px - float(x0), 0.0f, 1.0f);
+        float fy = clamp(py - float(y0), 0.0f, 1.0f);
+        float3 c00 = inTex.read(uint2(x0, y0)).rgb;
+        float3 c10 = inTex.read(uint2(x1, y0)).rgb;
+        float3 c01 = inTex.read(uint2(x0, y1)).rgb;
+        float3 c11 = inTex.read(uint2(x1, y1)).rgb;
+        float3 top = mix(c00, c10, fx);
+        float3 bot = mix(c01, c11, fx);
+        return mix(top, bot, fy);
     }
 
     inline float3 srgbLinToRec2020(float3 s) {
@@ -1380,35 +1503,69 @@ public final class MetalFilmProcessor {
         float outV = (float(gid.y) + 0.5f) / float(outH);
         float fullU = u.cropRect.x + outU * u.cropRect.z;
         float fullV = u.cropRect.y + outV * u.cropRect.w;
-        int fullX = clamp(int(floor(fullU * float(rotW))), 0, int(rotW) - 1);
-        int fullY = clamp(int(floor(fullV * float(rotH))), 0, int(rotH) - 1);
 
-        // Flip display-horizontally FIRST so "Flip Horizontal" always mirrors left<->right regardless of rotation
-        uint gx = (u.modes.z == 1) ? ((rotW - 1u) - uint(fullX)) : uint(fullX);
-        uint gy = uint(fullY);
+        float3 rawRGB;
+        uint sx;
+        uint sy;
+        if (u.straighten.w > 0.5f) {
+            float dispW = float(rotW);
+            float dispH = float(rotH);
+            float inscribeScale = max(u.straighten.z, 1.0f);
+            float dx = (fullU - 0.5f) * dispW / inscribeScale;
+            float dy = (fullV - 0.5f) * dispH / inscribeScale;
+            float sxDisp =  dx * u.straighten.x + dy * u.straighten.y;
+            float syDisp = -dx * u.straighten.y + dy * u.straighten.x;
+            float uDisp = clamp(0.5f + sxDisp / dispW, 0.0f, 1.0f);
+            float vDisp = clamp(0.5f + syDisp / dispH, 0.0f, 1.0f);
+            float fu = (u.modes.z == 1) ? (1.0f - uDisp) : uDisp;
+            float fv = vDisp;
+            float texU = fu;
+            float texV = fv;
+            if (turns == 1) {
+                texU = fv;
+                texV = 1.0f - fu;
+            } else if (turns == 2) {
+                texU = 1.0f - fu;
+                texV = 1.0f - fv;
+            } else if (turns == 3) {
+                texU = 1.0f - fv;
+                texV = fu;
+            }
+            float px = texU * float(inW) - 0.5f;
+            float py = texV * float(inH) - 0.5f;
+            rawRGB = sampleBilinearTex(inTex, px, py, inW, inH);
+            sx = uint(clamp(int(floor(px + 0.5f)), 0, int(inW) - 1));
+            sy = uint(clamp(int(floor(py + 0.5f)), 0, int(inH) - 1));
+        } else {
+            int fullX = clamp(int(floor(fullU * float(rotW))), 0, int(rotW) - 1);
+            int fullY = clamp(int(floor(fullV * float(rotH))), 0, int(rotH) - 1);
 
-        uint sx = gx;
-        uint sy = gy;
-        if (turns == 1) {
-            sx = gy;
-            sy = (inH - 1u) - gx;
-        } else if (turns == 2) {
-            sx = (inW - 1u) - gx;
-            sy = (inH - 1u) - gy;
-        } else if (turns == 3) {
-            sx = (inW - 1u) - gy;
-            sy = gx;
+            // Flip display-horizontally FIRST so "Flip Horizontal" always mirrors left<->right regardless of rotation
+            uint gx = (u.modes.z == 1) ? ((rotW - 1u) - uint(fullX)) : uint(fullX);
+            uint gy = uint(fullY);
+
+            sx = gx;
+            sy = gy;
+            if (turns == 1) {
+                sx = gy;
+                sy = (inH - 1u) - gx;
+            } else if (turns == 2) {
+                sx = (inW - 1u) - gx;
+                sy = (inH - 1u) - gy;
+            } else if (turns == 3) {
+                sx = (inW - 1u) - gy;
+                sy = gx;
+            }
+
+            sx = min(sx, inW - 1u);
+            sy = min(sy, inH - 1u);
+            rawRGB = inTex.read(uint2(sx, sy)).rgb;
         }
-
-        sx = min(sx, inW - 1u);
-        sy = min(sy, inH - 1u);
-
-        float4 rawPixel = inTex.read(uint2(sx, sy));
 
         // Unconverted negative ("Before" view)
         if (u.modes.y == 0) {
-            float3 safeRaw = safeFinite(rawPixel.rgb);
-            float3 disp = (u.flags.x > 0.5f)
+            float3 safeRaw = safeFinite(rawRGB);
+            float3 disp = (u.flags.x > 0.5f || u.flags.w > 0.5f)
                 ? linToSrgb(clamp(safeRaw, 0.0f, 1.0f))
                 : clamp(safeRaw, 0.0f, 1.0f);
             outTex.write(float4(disp, 1.0f), gid);
@@ -1416,7 +1573,7 @@ public final class MetalFilmProcessor {
         }
 
         // 1. Decode to extended linear sRGB (preserves >1.0 headroom & <0.0 wide-gamut colors)
-        float3 negLin = decodeNeg(rawPixel.rgb, u.flags.x);
+        float3 negLin = decodeNeg(rawRGB, u.flags.x, u.flags.w);
 
         // 2. Halo-controlled, luminance-weighted capture sharpening (skipped completely when sharpGain == 0)
         float userSharp = u.fittedLevels.w;
@@ -1427,10 +1584,10 @@ public final class MetalFilmProcessor {
         if (abs(sharpGain) > 1e-4f) {
             const float3 lw = float3(0.35f, 0.55f, 0.10f);
             float cL = max(dot(max(negLin, float3(0.0f)), lw), 1e-4f);
-            float3 nL = decodeNeg(inTex.read(uint2(max(sx, 1u) - 1u, sy)).rgb, u.flags.x);
-            float3 nR = decodeNeg(inTex.read(uint2(min(sx + 1u, inW - 1u), sy)).rgb, u.flags.x);
-            float3 nU = decodeNeg(inTex.read(uint2(sx, max(sy, 1u) - 1u)).rgb, u.flags.x);
-            float3 nD = decodeNeg(inTex.read(uint2(sx, min(sy + 1u, inH - 1u))).rgb, u.flags.x);
+            float3 nL = decodeNeg(inTex.read(uint2(max(sx, 1u) - 1u, sy)).rgb, u.flags.x, u.flags.w);
+            float3 nR = decodeNeg(inTex.read(uint2(min(sx + 1u, inW - 1u), sy)).rgb, u.flags.x, u.flags.w);
+            float3 nU = decodeNeg(inTex.read(uint2(sx, max(sy, 1u) - 1u)).rgb, u.flags.x, u.flags.w);
+            float3 nD = decodeNeg(inTex.read(uint2(sx, min(sy + 1u, inH - 1u))).rgb, u.flags.x, u.flags.w);
             float bL = max(0.25f * dot(max(nL + nR + nU + nD, float3(0.0f)), lw), 1e-4f);
             float logDetail = log(bL / cL);
             sharpenFactor = exp(0.22f * tanh(logDetail / 0.22f) * sharpGain);

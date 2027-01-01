@@ -8,14 +8,14 @@
 <br><br>
 
 [![Open Browser Studio](https://img.shields.io/badge/Open_Browser_Studio-unmaskfilm.com-15747E?style=for-the-badge&labelColor=19191E)](https://unmaskfilm.com)
-[![Download Mac App](https://img.shields.io/badge/Download_Mac_App-v0.3.6_(.dmg)-C85E20?style=for-the-badge&labelColor=19191E)](https://github.com/NomYap/unmask/releases/latest/download/Unmask-AppleSilicon.dmg)
+[![Download Mac App](https://img.shields.io/badge/Download_Mac_App-v0.3.7_(.dmg)-C85E20?style=for-the-badge&labelColor=19191E)](https://github.com/NomYap/unmask/releases/latest/download/Unmask-AppleSilicon.dmg)
 
 [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-15747E?style=flat-square&labelColor=19191E)](LICENSE)
 [![Engine](https://img.shields.io/badge/engine-WebGL2_%C2%B7_Metal-C85E20?style=flat-square&labelColor=19191E)](#browser-studio-vs-native-mac-app)
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B_Apple_Silicon-15747E?style=flat-square&labelColor=19191E)](#installing-on-macos)
 [![Privacy](https://img.shields.io/badge/privacy-100%25_Local_%C2%B7_Zero_Uploads-C85E20?style=flat-square&labelColor=19191E)](#what-it-does)
 
-<sub>Turn camera-scanned colour (C-41) and black-and-white film negatives into natural positives.<br>100% local, free, and open source. No Lightroom, no accounts, no uploads.</sub>
+<sub>Turn 35mm and 120 C-41 colour and black-and-white film scans into natural positives.<br>100% local in any modern browser (Chrome, Firefox, Safari; no WebGPU needed) or the optional Apple Silicon Mac app.<br>Free, GPLv3 open source. No Lightroom, no accounts, no uploads, no export limits.</sub>
 
 </div>
 
@@ -43,13 +43,13 @@
     </td>
     <td width="33%" valign="top">
       <h3>Built for whole rolls</h3>
-      Match colour across frames with <b>Roll Analysis</b>, crop once with <b>Apply to Roll</b>, inspect grain at 100% or 200%, and snap casts neutral in one click (<code>W</code>).
+      Match colour across frames with <b>Roll Analysis</b>, crop and straighten (<code>±10°</code> with live grid and orientation-aware <code>3:2</code>, <code>4:3</code>, <code>6:7</code>, <code>1:1</code>, <code>4:5</code> presets) once with <b>Apply to Roll</b>, inspect grain at 100% or 200%, and snap casts neutral in one click (<code>W</code>).
     </td>
   </tr>
   <tr>
     <td width="33%" valign="top">
       <h3>Camera RAW and scanner TIFF</h3>
-      Nikon NEF, Canon CR3/CR2, Sony ARW, Fuji RAF, DNG, 16-bit VueScan and SilverFast TIFFs, JPEG, PNG, and WebP (plus HEIC on Mac).
+      Decodes full camera RAW sensor data via LibRaw (NEF, CR3/CR2, ARW, RAF, ORF, RW2, uncompressed &amp; 3-channel Deflate Linear DNG, not embedded previews), plus 16-bit sRGB, ICC-tagged linear (e.g. SilverFast HDR), and untagged γ 1.0 VueScan TIFFs, JPEG, and PNG (plus ProPhoto ICC, Apple ProRAW, and HEIC on Mac).
     </td>
     <td width="33%" valign="top">
       <h3>Archival exports</h3>
@@ -66,7 +66,7 @@
 
 ## Browser Studio vs Native Mac App
 
-Both clients share the exact same colour science, non-destructive crop, Roll Analysis, Pick Neutral white balance, and export formats.
+Both clients share the exact same colour science, non-destructive crop and fine tilt straightening (`±10°`), Roll Analysis, Pick Neutral white balance, linear scanner TIFF support, and export formats.
 
 | | Browser Studio ([unmaskfilm.com](https://unmaskfilm.com)) | Native Mac App (`Unmask.app`) |
 |---|---|---|
@@ -74,14 +74,22 @@ Both clients share the exact same colour science, non-destructive crop, Roll Ana
 | **24 MP RAW export** | ~4 s (WebAssembly) | ~0.35 s (Apple Silicon Metal) |
 | **Large rolls** | Save to folder (Chrome/Edge) or streaming `.zip` | Multi-GB 36-frame 16-bit TIFF rolls straight to disk |
 | **Saved edits** | Session-based | Automatic per-photo memory, **Finder Open With…**, Recent Rolls |
-| **Zoom & scanner files** | `Fit / 100% / 200%` Focus Loupe + sRGB scanner TIFFs | Up to `400%` zoom + wide-gamut VueScan/SilverFast TIFFs & HEIC |
+| **Zoom & scanner files** | `Fit / 100% / 200%` Focus Loupe + sRGB, ICC linear, γ 1.0 TIFFs & Linear DNG | Up to `400%` zoom + ProPhoto ICC TIFFs, Apple ProRAW & HEIC |
+
+### Scope & Honest Limits
+
+Unmask focuses on fast, calm, zero-install negative inversion, roll-wide colour consistency, fine tilt straightening (`±10°` with live alignment grid), and orientation-aware 35mm & 120 crop presets (`3:2`, `4:3`, `6:7`, `1:1`, `4:5`).
+It does not yet include auto-crop, dust removal, flat-field calibration, or E-6 slide mode.
+If you need those tools today, great open-source peers like Darktable's Negadoctor and NegPy are well worth checking out.
 
 ---
 
 ## Supported Formats
 
-- **Camera RAW:** Nikon (`NEF`, `NRW`), Canon (`CR3`, `CR2`), Sony (`ARW`), Fujifilm (`RAF`), `DNG`, Olympus (`ORF`), Panasonic (`RW2`), Pentax (`PEF`), Leica (`RWL`), Hasselblad (`3FR`, `FFF`), Phase One (`IIQ`), Sigma (`X3F`), Samsung (`SRW`), Epson (`ERF`), Leaf (`MOS`).
-- **Scanner & Standard Images:** 16-bit and 8-bit `TIFF` (uncompressed, LZW, Deflate), `JPEG`, `PNG`, `WebP` (plus `HEIC` on macOS).
+- **Camera RAW:** Full sensor decoding via LibRaw (Browser Studio) and Apple RAW / ColorSync (Mac app) for Nikon (`NEF`, `NRW`), Canon (`CR3`, `CR2`), Sony (`ARW`), Fujifilm (`RAF`), `DNG` (uncompressed and 3-channel Deflate-compressed Linear DNG from VueScan, SilverFast, or Adobe DNG Converter; Apple ProRAW on Mac), Olympus (`ORF`), Panasonic (`RW2`), Pentax (`PEF`), Leica (`RWL`), Hasselblad (`3FR`, `FFF`), Phase One (`IIQ`), Sigma (`X3F`), Samsung (`SRW`), Epson (`ERF`), Leaf (`MOS`).
+- **Scanner & Standard Images:** 16-bit and 8-bit `TIFF` (uncompressed, LZW, Deflate; sRGB, ICC-tagged linear TIFFs like SilverFast HDR, and untagged γ 1.0 VueScan Raw TIFFs), `JPEG`, `PNG`, `WebP` (plus ProPhoto ICC TIFFs and `HEIC` on macOS).
+
+**Note on RAW & scanner files:** Nikon Z8/Z9/Zf/Z6 III scans should be saved as Lossless Compressed `NEF` rather than proprietary `HE`/`HE*`. In both the Browser Studio and native Mac app, uncompressed and 3-channel Deflate-compressed Linear DNGs work alongside 8/16-bit sRGB TIFFs, ICC-tagged linear TIFFs (auto-detected, e.g. SilverFast HDR), and untagged 16-bit VueScan Raw TIFFs via the **Linear input (γ 1.0)** toggle inside Fine-Tune.
 
 ---
 
@@ -108,7 +116,7 @@ xattr -cr /Applications/Unmask.app
 | Multi-select / Select All | `⌘`/`Ctrl`-click, `⇧`-click / `⌥⌘A` (`Ctrl+Alt+A`) | `⌘`-click, `⇧`-click / `⌥⌘A` |
 | Before / After Negative | `\` or **Before / After** button | `\` or `⌘\` |
 | Focus Loupe / Zoom | `Z` (`Fit / 100% / 200%`), `0` (Fit), double-click | `⌘+` / `⌘-` / `⌘0` |
-| Crop Frame | `C` (`Enter` applies, `Esc` cancels) | `C` (`Enter` applies, `Esc` cancels) |
+| Crop & Straighten Frame | `C` (`Enter` applies, `Esc` cancels) | `C` (`Enter` applies, `Esc` cancels) |
 | Flip Horizontal | `H` | `H` |
 | Rotate Left / Right (90°) | `⌘[` / `⌘]` (`Ctrl+[` / `Ctrl+]`) | `⌘[` / `⌘]` |
 | Pick Neutral White Balance | `W` (`Esc` cancels) | `W` (`Esc` cancels) |

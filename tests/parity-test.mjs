@@ -662,17 +662,23 @@ test("converter.js: normalizeCrop, getCroppedDimensions & cropped renderPixelsCP
   }
 });
 
-// ---------- 7. Cross-File Version Lockstep (v0.3.6) & Zero-Em-Dash Editorial Check ----------
+// ---------- 7. Cross-File Version Lockstep & Zero-Em-Dash Editorial Check ----------
 
-test("Version lockstep: sw.js, index.html, 404.html, app-state.js, JSON-LD, build_app.sh, and sample-barbican.jpg all match 0.3.6", () => {
-  const EXPECTED_VERSION = "0.3.6";
-
+test("Version lockstep: index.html JSON-LD, sw.js, 404.html, app-state.js, llms.txt, build_app.sh, README badge, and sample-barbican.jpg all match", () => {
   assert.ok(
     fs.existsSync(path.join(WEBSITE, "assets", "sample-barbican.jpg")),
     "website/assets/sample-barbican.jpg must exist"
   );
 
-  // 1. website/sw.js
+  // 1. Derive canonical version dynamically from website/index.html JSON-LD softwareVersion
+  const indexHtml = fs.readFileSync(path.join(WEBSITE, "index.html"), "utf8");
+  const ldMatch = indexHtml.match(/<script\s+type="application\/ld\+json">([\s\S]*?)<\/script>/);
+  assert.ok(ldMatch, "index.html must include JSON-LD block");
+  const ld = JSON.parse(ldMatch[1]);
+  const EXPECTED_VERSION = ld.softwareVersion;
+  assert.match(EXPECTED_VERSION, /^\d+\.\d+\.\d+$/, "index.html JSON-LD softwareVersion must be semver");
+
+  // 2. website/sw.js
   const swSrc = fs.readFileSync(path.join(WEBSITE, "sw.js"), "utf8");
   const swVerMatch = swSrc.match(/const\s+APP_VERSION\s*=\s*"([^"]+)"/);
   assert.ok(swVerMatch, "sw.js must define APP_VERSION");
@@ -683,8 +689,7 @@ test("Version lockstep: sw.js, index.html, 404.html, app-state.js, JSON-LD, buil
   assert.ok(wasmCacheMatch, "sw.js must define decoupled string WASM_CACHE");
   assert.equal(wasmCacheMatch[1], "unmask-wasm-libraw-0.22.1", "sw.js WASM_CACHE must be decoupled from APP_VERSION");
 
-  // 2. website/index.html (?v= query strings & JSON-LD softwareVersion) + sw.js SHELL_URLS
-  const indexHtml = fs.readFileSync(path.join(WEBSITE, "index.html"), "utf8");
+  // 3. website/index.html (?v= query strings) + sw.js SHELL_URLS
   const expectedVersionedAssets = [
     "styles.css",
     "converter.js",
@@ -708,23 +713,31 @@ test("Version lockstep: sw.js, index.html, 404.html, app-state.js, JSON-LD, buil
     assert.equal(v, EXPECTED_VERSION, `unexpected ?v=${v} in index.html`);
   }
 
-  const ldMatch = indexHtml.match(/<script\s+type="application\/ld\+json">([\s\S]*?)<\/script>/);
-  assert.ok(ldMatch, "index.html must include JSON-LD block");
-  const ld = JSON.parse(ldMatch[1]);
-  assert.equal(ld.softwareVersion, EXPECTED_VERSION, "index.html JSON-LD softwareVersion");
-
-  // 3. website/404.html & website/app-state.js SAMPLE_URL
+  // 4. website/404.html, website/app-state.js & website/llms.txt
   const html404 = fs.readFileSync(path.join(WEBSITE, "404.html"), "utf8");
-  const m404 = html404.match(/\/styles\.css\?v=([^"'\s>]+)/);
-  assert.ok(m404, "404.html must reference /styles.css?v=...");
-  assert.equal(m404[1], EXPECTED_VERSION, "404.html styles.css query version");
+  const all404Q = [...html404.matchAll(/\?v=([^"'\s>]+)/g)].map((m) => m[1]);
+  assert.ok(all404Q.length >= 1, "404.html must reference versioned assets");
+  for (const v of all404Q) {
+    assert.equal(v, EXPECTED_VERSION, `unexpected ?v=${v} in 404.html`);
+  }
 
   const appStateJs = fs.readFileSync(path.join(WEBSITE, "app-state.js"), "utf8");
+  const mAppStateVer = appStateJs.match(/const\s+APP_VERSION\s*=\s*"([^"]+)"/);
+  assert.ok(mAppStateVer, "app-state.js must define APP_VERSION");
+  assert.equal(mAppStateVer[1], EXPECTED_VERSION, "app-state.js APP_VERSION");
   const mSample = appStateJs.match(/sample-barbican\.jpg\?v=([^"'\s>]+)/);
   assert.ok(mSample, "app-state.js must reference sample-barbican.jpg?v=...");
   assert.equal(mSample[1], EXPECTED_VERSION, "app-state.js sample-barbican.jpg query version");
 
-  // 4. Direction B hardware hygiene: zero newsreader references & zero 999px curved pills
+  const llmsTxt = fs.readFileSync(path.join(WEBSITE, "llms.txt"), "utf8");
+  const llmsHeader = llmsTxt.match(/^#\s+Unmask\s+\(v([^)]+)\)/m);
+  assert.ok(llmsHeader, "llms.txt must include # Unmask (v...) heading");
+  assert.equal(llmsHeader[1], EXPECTED_VERSION, "llms.txt heading version");
+  const llmsCurr = llmsTxt.match(/^-\s+Current Version:\s*(\S+)/m);
+  assert.ok(llmsCurr, "llms.txt must include Current Version line");
+  assert.equal(llmsCurr[1], EXPECTED_VERSION, "llms.txt Current Version");
+
+  // 5. Direction B hardware hygiene: zero newsreader references & zero 999px curved pills
   const stylesCss = fs.readFileSync(path.join(WEBSITE, "styles.css"), "utf8");
   assert.ok(!/999px/i.test(stylesCss), "styles.css must contain zero 999px curved pill radii");
   for (const [name, txt] of [["styles.css", stylesCss], ["sw.js", swSrc], ["index.html", indexHtml], ["404.html", html404]]) {
@@ -733,13 +746,18 @@ test("Version lockstep: sw.js, index.html, 404.html, app-state.js, JSON-LD, buil
   assert.ok(!fs.existsSync(path.join(WEBSITE, "assets", "fonts", "newsreader-400-latin.woff2")), "newsreader-400-latin.woff2 must be removed");
   assert.ok(!fs.existsSync(path.join(WEBSITE, "assets", "fonts", "newsreader-500-latin.woff2")), "newsreader-500-latin.woff2 must be removed");
 
-  // 5. build_app.sh CFBundleShortVersionString
+  // 6. build_app.sh CFBundleShortVersionString & README.md Mac App badge
   const buildSh = fs.readFileSync(path.join(ROOT, "build_app.sh"), "utf8");
   const plistMatch = buildSh.match(
     /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/
   );
   assert.ok(plistMatch, "build_app.sh must set CFBundleShortVersionString");
   assert.equal(plistMatch[1], EXPECTED_VERSION, "build_app.sh CFBundleShortVersionString");
+
+  const readmeMd = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const badgeMatch = readmeMd.match(/Download_Mac_App-v([^_]+)_\(\.dmg\)/);
+  assert.ok(badgeMatch, "README.md must include Download Mac App version badge");
+  assert.equal(badgeMatch[1], EXPECTED_VERSION, "README.md Download Mac App badge version");
 });
 
 // Strip JS comments while preserving single/double/template string literals for UI string checks
@@ -779,12 +797,14 @@ function extractJsStringLiterals(src) {
   return literals;
 }
 
-test("Editorial copy hygiene: zero em dashes in index.html, 404.html, styles.css, app*.js, and README.md", () => {
+test("Editorial copy hygiene: zero em dashes across website, manifest, llms.txt, and README.md", () => {
   const emDashRe = /\u2014|&mdash;|&#8212;|&#x2014;/i;
 
   const targets = [
     ["website/index.html", path.join(WEBSITE, "index.html")],
     ["website/404.html", path.join(WEBSITE, "404.html")],
+    ["website/manifest.webmanifest", path.join(WEBSITE, "manifest.webmanifest")],
+    ["website/llms.txt", path.join(WEBSITE, "llms.txt")],
     ["website/styles.css", path.join(WEBSITE, "styles.css")],
     ["website/app-state.js", path.join(WEBSITE, "app-state.js")],
     ["website/app-viewport.js", path.join(WEBSITE, "app-viewport.js")],
@@ -820,6 +840,17 @@ test("Editorial copy hygiene: zero em dashes in index.html, 404.html, styles.css
   assert.ok(totalLiterals > 50, "expected to scan app*.js string literals");
 });
 
+test("PWA manifest hygiene: zero em dashes and Direction B #F3F3F5 theme/background colors", () => {
+  const raw = fs.readFileSync(path.join(WEBSITE, "manifest.webmanifest"), "utf8");
+  const emDashRe = /\u2014|&mdash;|&#8212;|&#x2014;/i;
+  assert.equal(raw.match(emDashRe), null, "manifest.webmanifest must contain zero em dashes");
+  assert.ok(!/#FAF8F4/i.test(raw), "manifest.webmanifest must not contain stale Direction A #FAF8F4");
+  const manifest = JSON.parse(raw);
+  assert.equal(manifest.background_color.toUpperCase(), "#F3F3F5", "manifest background_color must be Direction B #F3F3F5");
+  assert.equal(manifest.theme_color.toUpperCase(), "#F3F3F5", "manifest theme_color must be Direction B #F3F3F5");
+  assert.equal(manifest.name.match(emDashRe), null, "manifest.name must contain zero em dashes");
+});
+
 // Recursively collect text files for clean-room hygiene scanning
 function collectTextFiles(entryPath, out) {
   if (!fs.existsSync(entryPath)) return;
@@ -846,7 +877,7 @@ function collectTextFiles(entryPath, out) {
 }
 
 test("Clean-room hygiene: zero legacy external-converter identifiers across repo", () => {
-  const forbiddenTerms = [
+  const codeLeakTerms = [
     ["raw", "therapee"].join(""),
     ["rt", "Norm"].join(""),
     ["rt", "Samples"].join(""),
@@ -856,21 +887,24 @@ test("Clean-room hygiene: zero legacy external-converter identifiers across repo
     ["DCT", "_Spline"].join(""),
     ["Ref", "Input"].join(""),
     ["Ref", "Output"].join(""),
+  ];
+  const allForbiddenTerms = [
+    ...codeLeakTerms,
     ["nega", "doctor"].join(""),
     ["dark", "table"].join(""),
   ];
-  const forbiddenRe = new RegExp(forbiddenTerms.join("|"), "i");
+  const codeLeakRe = new RegExp(codeLeakTerms.join("|"), "i");
+  const allForbiddenRe = new RegExp(allForbiddenTerms.join("|"), "i");
 
-  const scanRoots = [
+  const codeRoots = [
     path.join(ROOT, "Sources"),
     WEBSITE,
     path.join(ROOT, "tests"),
     path.join(ROOT, ".github"),
-    path.join(ROOT, "README.md"),
     path.join(ROOT, "build_app.sh"),
   ];
   const files = [];
-  for (const root of scanRoots) collectTextFiles(root, files);
+  for (const root of codeRoots) collectTextFiles(root, files);
   assert.ok(files.length >= 20, `expected to scan >= 20 repo text files, scanned ${files.length}`);
 
   const hits = [];
@@ -878,11 +912,58 @@ test("Clean-room hygiene: zero legacy external-converter identifiers across repo
     const rel = path.relative(ROOT, filePath);
     const lines = fs.readFileSync(filePath, "utf8").split(/\r?\n/);
     for (let idx = 0; idx < lines.length; idx++) {
-      const m = lines[idx].match(forbiddenRe);
+      const m = lines[idx].match(allForbiddenRe);
       if (m) hits.push(`${rel}:${idx + 1} (${m[0]})`);
     }
   }
+  // README.md allows the Scope & Honest Limits FOSS peer note, while forbidding all engine/code-leak terms
+  const readmeLines = fs.readFileSync(path.join(ROOT, "README.md"), "utf8").split(/\r?\n/);
+  for (let idx = 0; idx < readmeLines.length; idx++) {
+    const m = readmeLines[idx].match(codeLeakRe);
+    if (m) hits.push(`README.md:${idx + 1} (${m[0]})`);
+  }
   assert.deepEqual(hits, [], `Unexpected legacy external-converter references:\n${hits.join("\n")}`);
+});
+
+test("Web Studio v0.3.7 regressions: crop-mode export commit and 120 medium-format crop presets", () => {
+  // 1. index.html includes Free, 3:2, 4:3, 6:7, 1:1, 4:5 crop aspect presets
+  const indexHtml = fs.readFileSync(path.join(WEBSITE, "index.html"), "utf8");
+  const cropSegMatch = indexHtml.match(/<div[^>]*class="crop-aspect-seg"[^>]*>([\s\S]*?)<\/div>/);
+  assert.ok(cropSegMatch, "index.html must contain .crop-aspect-seg crop preset group");
+  const aspects = [...cropSegMatch[1].matchAll(/data-aspect="([^"]+)"/g)].map((m) => m[1]);
+  for (const required of ["free", "3:2", "4:3", "6:7", "1:1", "4:5"]) {
+    assert.ok(
+      aspects.includes(required),
+      `index.html crop presets must include "${required}" (found: ${aspects.join(", ")})`
+    );
+  }
+
+  // 2. app-export.js commits state.cropDraft when state.isCropping before snapshotting recipes
+  const appExportSrc = fs.readFileSync(path.join(WEBSITE, "app-export.js"), "utf8");
+  assert.ok(
+    /state\.isCropping/.test(appExportSrc) && /state\.cropDraft/.test(appExportSrc),
+    "app-export.js must check state.isCropping and state.cropDraft before exporting"
+  );
+
+  const singleMatch = appExportSrc.match(/async\s+function\s+exportSingleFrame\s*\([^)]*\)\s*\{([\s\S]*?)S\.cloneRecipe\(/);
+  assert.ok(singleMatch, "exportSingleFrame must snapshot recipe via S.cloneRecipe");
+  assert.ok(
+    /isCropping|cropDraft|applyCrop|commit\w*Crop/i.test(singleMatch[1]),
+    "exportSingleFrame must commit active crop draft before S.cloneRecipe(frame.recipe)"
+  );
+
+  const batchMatch = appExportSrc.match(/async\s+function\s+exportBatch\s*\([^)]*\)\s*\{([\s\S]*?)S\.cloneRecipe\(/);
+  assert.ok(batchMatch, "exportBatch must snapshot recipes via S.cloneRecipe");
+  assert.ok(
+    /isCropping|cropDraft|applyCrop|commit\w*Crop/i.test(batchMatch[1]),
+    "exportBatch must commit active crop draft before snapshotting batch recipes"
+  );
+
+  // 3. app-export.js wires .dng fallback to decodeTIFF(..., { allowLinearDNG: true })
+  assert.ok(
+    /decodeTIFF\s*\([^)]*allowLinearDNG\s*:\s*true/s.test(appExportSrc),
+    "app-export.js must wire .dng fallback to decodeTIFF(..., { allowLinearDNG: true })"
+  );
 });
 
 test("Export & geometry regressions: ISO 400/27deg parsing, $ template safety, Flip+Rotate crop parity & orientation-aware Apply to Roll", async () => {
@@ -1033,4 +1114,655 @@ test("Pick Neutral solver: neutralizes cyan cast, rejects dark/bright/B&W, and s
   const brightRes = C.solveNeutralWhiteBalance([0.005, 0.002, 0.0005], stats, baseRecipe);
   assert.equal(brightRes.ok, false);
   assert.equal(brightRes.reason, "too-bright");
+});
+
+// ---------- 10. Fine Tilt Straightening, Linear Scanner TIFF, ICC Auto-Detect & Deflate Linear DNG ----------
+
+function buildSyntheticICC(tags) {
+  const headerLen = 128;
+  const tableLen = 4 + tags.length * 12;
+  let offset = headerLen + tableLen;
+  const positioned = tags.map((t) => {
+    const start = offset;
+    offset += (t.data.byteLength + 3) & ~3;
+    return { sig: t.sig, data: t.data, offset: start };
+  });
+  const out = new Uint8Array(offset);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, offset, false);
+  // "acsp" signature at bytes 36..39
+  out.set([0x61, 0x63, 0x73, 0x70], 36);
+  dv.setUint32(128, positioned.length, false);
+  for (let i = 0; i < positioned.length; i++) {
+    const t = positioned[i];
+    const ep = 132 + i * 12;
+    for (let k = 0; k < 4; k++) out[ep + k] = t.sig.charCodeAt(k);
+    dv.setUint32(ep + 4, t.offset, false);
+    dv.setUint32(ep + 8, t.data.byteLength, false);
+    out.set(t.data, t.offset);
+  }
+  return out;
+}
+
+function makeCurvTag(gamma = null) {
+  if (gamma === null) {
+    // curv count = 0 (identity gamma 1.0)
+    const b = new Uint8Array(12);
+    b.set([0x63, 0x75, 0x72, 0x76], 0); // "curv"
+    return b;
+  }
+  const b = new Uint8Array(14);
+  const dv = new DataView(b.buffer);
+  b.set([0x63, 0x75, 0x72, 0x76], 0);
+  dv.setUint32(8, 1, false);
+  dv.setUint16(12, Math.round(gamma * 256), false);
+  return b;
+}
+
+function makeParaType0Tag(gamma) {
+  const b = new Uint8Array(16);
+  const dv = new DataView(b.buffer);
+  b.set([0x70, 0x61, 0x72, 0x61], 0); // "para"
+  dv.setUint16(8, 0, false); // funcType 0
+  dv.setInt32(12, Math.round(gamma * 65536), false);
+  return b;
+}
+
+function packU16LE(arr) {
+  const b = new Uint8Array(arr.length * 2);
+  const dv = new DataView(b.buffer);
+  for (let i = 0; i < arr.length; i++) dv.setUint16(i * 2, arr[i] & 0xffff, true);
+  return b;
+}
+
+function packU32LE(arr) {
+  const b = new Uint8Array(arr.length * 4);
+  const dv = new DataView(b.buffer);
+  for (let i = 0; i < arr.length; i++) dv.setUint32(i * 4, arr[i] >>> 0, true);
+  return b;
+}
+
+function buildCustomTiff({ ifd0Entries, ifd0Strip, subIfdEntries = null, subIfdStrip = null }) {
+  // Serialize an IFD + its out-of-line values + its strip payload starting at baseOffset
+  function layoutIFD(rawEntries, stripBytes, baseOffset) {
+    const entries = rawEntries.map((e) => ({ ...e })).sort((a, b) => a.tag - b.tag);
+    let cur = baseOffset + 2 + entries.length * 12 + 4;
+    for (const e of entries) {
+      if (e.bytes && e.bytes.byteLength > 4) {
+        e.valOff = cur;
+        cur += (e.bytes.byteLength + 1) & ~1;
+      }
+    }
+    cur = (cur + 3) & ~3;
+    const stripOff = cur;
+    if (stripBytes) {
+      const stripTag = entries.find((e) => e.tag === 273);
+      if (stripTag) stripTag.val = stripOff;
+      cur += (stripBytes.byteLength + 3) & ~3;
+    }
+    return { entries, stripOff, stripBytes, start: baseOffset, end: cur };
+  }
+
+  function writeIFD(out, dv, layout) {
+    dv.setUint16(layout.start, layout.entries.length, true);
+    for (let i = 0; i < layout.entries.length; i++) {
+      const e = layout.entries[i];
+      const ep = layout.start + 2 + i * 12;
+      dv.setUint16(ep, e.tag, true);
+      dv.setUint16(ep + 2, e.type, true);
+      dv.setUint32(ep + 4, e.count, true);
+      if (e.bytes) {
+        if (e.bytes.byteLength <= 4) out.set(e.bytes, ep + 8);
+        else {
+          dv.setUint32(ep + 8, e.valOff, true);
+          out.set(e.bytes, e.valOff);
+        }
+      } else if (e.type === 3) {
+        dv.setUint16(ep + 8, e.val, true);
+      } else {
+        dv.setUint32(ep + 8, e.val >>> 0, true);
+      }
+    }
+    dv.setUint32(layout.start + 2 + layout.entries.length * 12, 0, true);
+    if (layout.stripBytes) out.set(layout.stripBytes, layout.stripOff);
+  }
+
+  const ifd0List = ifd0Entries.map((e) => ({ ...e }));
+  if (subIfdEntries) {
+    ifd0List.push({ tag: 330, type: 13, count: 1, val: 0 });
+  }
+  const lay0 = layoutIFD(ifd0List, ifd0Strip, 8);
+  let totalLen = lay0.end;
+  let laySub = null;
+  if (subIfdEntries) {
+    laySub = layoutIFD(subIfdEntries, subIfdStrip, lay0.end);
+    lay0.entries.find((e) => e.tag === 330).val = laySub.start;
+    totalLen = laySub.end;
+  }
+
+  const out = new Uint8Array(totalLen);
+  const dv = new DataView(out.buffer);
+  out[0] = 0x49; out[1] = 0x49;
+  dv.setUint16(2, 42, true);
+  dv.setUint32(4, 8, true);
+  writeIFD(out, dv, lay0);
+  if (laySub) writeIFD(out, dv, laySub);
+  return out.buffer;
+}
+
+test("Fine tilt straightening: computeStraightenInscribeScale, displayUVToSourceUV & CPU 8-bit/16-bit render parity", () => {
+  const { C } = loadWebModules();
+  assert.equal(typeof C.computeStraightenInscribeScale, "function");
+  assert.equal(typeof C.displayUVToSourceUV, "function");
+
+  // 1. Auto-inscribe scale identity, symmetry, clamping, and exact formula
+  assert.equal(C.computeStraightenInscribeScale(6000, 4000, 0), 1.0, "0 deg must be identity 1.0");
+  assert.equal(C.computeStraightenInscribeScale(4000, 6000, 0), 1.0, "portrait 0 deg must be identity 1.0");
+  for (const deg of [3.7, 7.2, 10.0]) {
+    const sPos = C.computeStraightenInscribeScale(6000, 4000, deg);
+    const sNeg = C.computeStraightenInscribeScale(6000, 4000, -deg);
+    const sRot = C.computeStraightenInscribeScale(4000, 6000, deg);
+    assertClose(sPos, sNeg, 1e-12, `sign symmetry at ${deg} deg`);
+    assertClose(sPos, sRot, 1e-12, `aspect swap symmetry at ${deg} deg`);
+    const A = 6000 / 4000;
+    const t = deg * Math.PI / 180;
+    const expected = Math.max(Math.abs(Math.cos(t)) + A * Math.abs(Math.sin(t)), Math.abs(Math.cos(t)) + (1 / A) * Math.abs(Math.sin(t)));
+    assertClose(sPos, expected, 1e-12, `exact inscribe scale formula at ${deg} deg`);
+  }
+  assertClose(
+    C.computeStraightenInscribeScale(6000, 4000, 25),
+    C.computeStraightenInscribeScale(6000, 4000, 10),
+    1e-12,
+    "positive clamp at +10 deg"
+  );
+  assertClose(
+    C.computeStraightenInscribeScale(6000, 4000, -18),
+    C.computeStraightenInscribeScale(6000, 4000, -10),
+    1e-12,
+    "negative clamp at -10 deg"
+  );
+
+  // 2. displayUVToSourceUV center invariance, exactness across rotation/flip/crop/straighten, and inscribe bounds
+  const srcW = 600, srcH = 400;
+  for (const turns of [0, 1, 2, 3]) {
+    for (const flipHorizontal of [false, true]) {
+      for (const deg of [0, 3.7, -7.2]) {
+        const center = C.displayUVToSourceUV(0.5, 0.5, srcW, srcH, {
+          rotationQuarterTurns: turns,
+          flipHorizontal,
+          straightenDegrees: deg,
+          crop: null,
+        });
+        assertClose(center.u, 0.5, 1e-7, `center u (t=${turns}, f=${flipHorizontal}, d=${deg})`);
+        assertClose(center.v, 0.5, 1e-7, `center v (t=${turns}, f=${flipHorizontal}, d=${deg})`);
+
+        // Analytical check on asymmetric cropped point
+        const crop = { x: 0.1, y: 0.15, w: 0.7, h: 0.65 };
+        const got = C.displayUVToSourceUV(0.73, 0.29, srcW, srcH, {
+          rotationQuarterTurns: turns,
+          flipHorizontal,
+          straightenDegrees: deg,
+          crop,
+        });
+        let preU = crop.x + 0.73 * crop.w;
+        let preV = crop.y + 0.29 * crop.h;
+        const dispW = (turns % 2 === 1) ? srcH : srcW;
+        const dispH = (turns % 2 === 1) ? srcW : srcH;
+        if (Math.abs(deg) > 1e-4) {
+          const theta = deg * Math.PI / 180;
+          const cosT = Math.cos(theta), sinT = Math.sin(theta);
+          const sc = C.computeStraightenInscribeScale(dispW, dispH, deg);
+          const dx = (preU - 0.5) * dispW / sc;
+          const dy = (preV - 0.5) * dispH / sc;
+          preU = 0.5 + (dx * cosT + dy * sinT) / dispW;
+          preV = 0.5 + (-dx * sinT + dy * cosT) / dispH;
+        }
+        const fu = flipHorizontal ? 1 - preU : preU;
+        const fv = preV;
+        let expU = fu, expV = fv;
+        if (turns === 1) { expU = fv; expV = 1 - fu; }
+        else if (turns === 2) { expU = 1 - fu; expV = 1 - fv; }
+        else if (turns === 3) { expU = 1 - fv; expV = fu; }
+        assertClose(got.u, expU, 1e-7, `exact u (t=${turns}, f=${flipHorizontal}, d=${deg})`);
+        assertClose(got.v, expV, 1e-7, `exact v (t=${turns}, f=${flipHorizontal}, d=${deg})`);
+      }
+    }
+  }
+
+  // Verify all 4 uncropped corners stay inside [0, 1]^2 (zero black triangles) at max tilt
+  for (const deg of [3.7, -7.2, 10.0, -10.0]) {
+    const theta = deg * Math.PI / 180;
+    const cosT = Math.cos(theta), sinT = Math.sin(theta);
+    const sc = C.computeStraightenInscribeScale(srcW, srcH, deg);
+    for (const [cu, cv] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      const dx = (cu - 0.5) * srcW / sc;
+      const dy = (cv - 0.5) * srcH / sc;
+      const su = 0.5 + (dx * cosT + dy * sinT) / srcW;
+      const sv = 0.5 + (-dx * sinT + dy * cosT) / srcH;
+      assert.ok(su >= -1e-9 && su <= 1 + 1e-9 && sv >= -1e-9 && sv <= 1 + 1e-9, `corner (${cu},${cv}) at ${deg}deg out of bounds: (${su},${sv})`);
+    }
+  }
+
+  // 3. renderPixelsCPUCore 0 deg bit-identity vs golden fixture
+  const fc = GOLDEN.frameCases.find((c) => c.id === "standard_c41");
+  const gPixels = expandPalettePixels(fc.width, fc.height, fc.palette, fc.indices);
+  const gStats = C.analyzeFrame(gPixels, fc.width, fc.height);
+  const uZero = C.buildUniforms({ ...fc.recipe, straightenDegrees: 0 }, gStats);
+  const uDefault = C.buildUniforms(fc.recipe, gStats);
+  const imgZero = C.renderToImageDataCPU(gPixels, fc.width, fc.height, uZero);
+  const imgDef = C.renderToImageDataCPU(gPixels, fc.width, fc.height, uDefault);
+  for (let i = 0; i < imgZero.data.length; i++) {
+    assert.equal(imgZero.data[i], imgDef.data[i], `0 deg pixel byte ${i} must match golden identity`);
+  }
+
+  // 4. +3.7 deg & -7.2 deg: zero NaNs, non-black inscribed corners, and horizontal-flip mirror symmetry
+  const sw = 32, sh = 24;
+  const neg = new Float32Array(sw * sh * 4);
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      const i = (y * sw + x) * 4;
+      const fx = x / (sw - 1), fy = y / (sh - 1);
+      // Smooth C-41 negative gradient with denser darks toward edges -> bright non-black positive corners
+      neg[i] = 0.20 + 0.35 * fx + 0.12 * fy;
+      neg[i + 1] = 0.08 + 0.15 * fx + 0.06 * fy;
+      neg[i + 2] = 0.03 + 0.06 * fx + 0.025 * fy;
+      neg[i + 3] = 1.0;
+    }
+  }
+  const nStats = C.analyzeFrame(neg, sw, sh);
+
+  for (const deg of [3.7, -7.2]) {
+    const rec = Object.assign(C.defaultRecipe(), { straightenDegrees: deg });
+    const u = C.buildUniforms(rec, nStats);
+    const out8 = C.renderToImageDataCPU(neg, sw, sh, u);
+    const out16 = C.renderToRGBA16(neg, sw, sh, rec, nStats, { forceCPU: true, channels: 3 });
+
+    for (let i = 0; i < out8.data.length; i++) {
+      assert.ok(Number.isFinite(out8.data[i]), `u8 finite at ${deg} deg`);
+    }
+    for (let i = 0; i < out16.data.length; i++) {
+      assert.ok(Number.isFinite(out16.data[i]), `u16 finite at ${deg} deg`);
+    }
+    // Check all 4 corners are non-black positive pixels (auto-inscribed)
+    for (const [cx, cy] of [[0, 0], [sw - 1, 0], [0, sh - 1], [sw - 1, sh - 1]]) {
+      const k = (cy * sw + cx) * 4;
+      const sum = out8.data[k] + out8.data[k + 1] + out8.data[k + 2];
+      assert.ok(sum > 20, `inscribed corner (${cx},${cy}) at ${deg} deg must not be black (rgb sum=${sum})`);
+    }
+
+    // Horizontal flip mirror symmetry: (flip=true, -deg) at (x,y) === (flip=false, +deg) at (sw-1-x, y)
+    const mirrorRec = Object.assign(C.defaultRecipe(), { flipHorizontal: true, straightenDegrees: -deg });
+    const mirror16 = C.renderToRGBA16(neg, sw, sh, mirrorRec, nStats, { forceCPU: true, channels: 3 });
+    for (let y = 0; y < sh; y++) {
+      for (let x = 0; x < sw; x++) {
+        const a = (y * sw + (sw - 1 - x)) * 3;
+        const b = (y * sw + x) * 3;
+        for (let c = 0; c < 3; c++) {
+          assertClose(mirror16.data[b + c], out16.data[a + c], 2, `mirror symmetry at ${deg} deg (${x},${y}) ch${c}`);
+        }
+      }
+    }
+  }
+});
+
+test("Linear (gamma 1.0) scanner TIFF input: analyzeFrame, renderPixelsCPUCore, renderToRGBA16 & sampleSourcePatchMedian match sRGB reference to 0/65535", () => {
+  const { C } = loadWebModules();
+  const fc = GOLDEN.frameCases.find((c) => c.id === "standard_c41");
+  const w = fc.width, h = fc.height;
+  const srgbPixels = expandPalettePixels(w, h, fc.palette, fc.indices);
+  const linearPixels = new Float32Array(srgbPixels.length);
+  for (let i = 0; i < w * h; i++) {
+    const k = i * 4;
+    linearPixels[k] = C.srgbToLin(srgbPixels[k]);
+    linearPixels[k + 1] = C.srgbToLin(srgbPixels[k + 1]);
+    linearPixels[k + 2] = C.srgbToLin(srgbPixels[k + 2]);
+    linearPixels[k + 3] = 1.0;
+  }
+
+  const statsSrgb = C.analyzeFrame(srgbPixels, w, h);
+  const statsLin = C.analyzeFrame(linearPixels, w, h, { linearInput: true });
+  const statsDoubleLin = C.analyzeFrame(linearPixels, w, h, { linearInput: false });
+
+  for (const key of ["baseR", "baseG", "baseB", "medianR", "medianG", "medianB", "spanR", "spanG", "spanB", "redUnclippedRatio"]) {
+    assertClose(statsLin[key], statsSrgb[key], 1e-5, `linearInput stats.${key}`);
+  }
+  assert.ok(
+    Math.abs(statsDoubleLin.baseR - statsLin.baseR) > 0.1,
+    "linearInput: false on linear pixels must produce distinct stats (double-linearized)"
+  );
+
+  const recSrgb = C.defaultRecipe();
+  const recLin = Object.assign(C.defaultRecipe(), { linearInput: true });
+  const out16Srgb = C.renderToRGBA16(srgbPixels, w, h, recSrgb, statsSrgb, { forceCPU: true, channels: 3 });
+  const out16Lin = C.renderToRGBA16(linearPixels, w, h, recLin, statsLin, { forceCPU: true, channels: 3 });
+  let maxDelta16 = 0;
+  for (let i = 0; i < out16Srgb.data.length; i++) {
+    const d = Math.abs(out16Lin.data[i] - out16Srgb.data[i]);
+    if (d > maxDelta16) maxDelta16 = d;
+  }
+  assert.equal(maxDelta16, 0, `linearInput 16-bit CPU render must match sRGB reference to 0/65535 (got ${maxDelta16})`);
+
+  const out8Srgb = C.renderToImageDataCPU(srgbPixels, w, h, C.buildUniforms(recSrgb, statsSrgb));
+  const out8Lin = C.renderToImageDataCPU(linearPixels, w, h, C.buildUniforms(recLin, statsLin));
+  for (let i = 0; i < out8Srgb.data.length; i++) {
+    assert.equal(out8Lin.data[i], out8Srgb.data[i], `linearInput 8-bit CPU render mismatch at byte ${i}`);
+  }
+
+  const medSrgb = C.sampleSourcePatchMedian(srgbPixels, w, h, 0.5, 0.5, 4);
+  const medLin = C.sampleSourcePatchMedian(linearPixels, w, h, 0.5, 0.5, 4, { linearInput: true });
+  for (let c = 0; c < 3; c++) {
+    assertClose(medLin[c], medSrgb[c], 1e-6, `sampleSourcePatchMedian linearInput ch${c}`);
+  }
+});
+
+test("isLinearICCProfile detects linear v2/v4 TRCs and safely rejects sRGB, mixed, truncated & malformed profiles", () => {
+  const { C } = loadWebModules();
+  assert.equal(typeof C.isLinearICCProfile, "function");
+
+  // True cases: curv count 0, curv count 1 gamma 1.0 (0x0100), para type 0 gamma 1.0, grayscale kTRC
+  const iccCurv0 = buildSyntheticICC([
+    { sig: "rTRC", data: makeCurvTag(null) },
+    { sig: "gTRC", data: makeCurvTag(null) },
+    { sig: "bTRC", data: makeCurvTag(null) },
+  ]);
+  assert.equal(C.isLinearICCProfile(iccCurv0), true, "curv count=0 RGB must be detected as linear");
+
+  const iccCurv1 = buildSyntheticICC([
+    { sig: "rTRC", data: makeCurvTag(1.0) },
+    { sig: "gTRC", data: makeCurvTag(1.0) },
+    { sig: "bTRC", data: makeCurvTag(1.0) },
+  ]);
+  assert.equal(C.isLinearICCProfile(iccCurv1), true, "curv count=1 (0x0100) RGB must be detected as linear");
+
+  const iccPara0 = buildSyntheticICC([
+    { sig: "rTRC", data: makeParaType0Tag(1.0) },
+    { sig: "gTRC", data: makeParaType0Tag(1.0) },
+    { sig: "bTRC", data: makeParaType0Tag(1.0) },
+  ]);
+  assert.equal(C.isLinearICCProfile(iccPara0), true, "para type=0 g=1.0 RGB must be detected as linear");
+
+  const iccGray = buildSyntheticICC([{ sig: "kTRC", data: makeCurvTag(null) }]);
+  assert.equal(C.isLinearICCProfile(iccGray), true, "grayscale kTRC linear must be detected as linear");
+
+  // 2-entry identity curv [0, 65535] (LittleCMS / ImageMagick) -> true; non-identity [0, 32768] -> false
+  const makeCurv2Tag = (v0, v1) => {
+    const b = new Uint8Array(16);
+    const dv = new DataView(b.buffer);
+    b.set([0x63, 0x75, 0x72, 0x76], 0);
+    dv.setUint32(8, 2, false);
+    dv.setUint16(12, v0, false);
+    dv.setUint16(14, v1, false);
+    return b;
+  };
+  const iccCurv2Linear = buildSyntheticICC([
+    { sig: "rTRC", data: makeCurv2Tag(0, 65535) },
+    { sig: "gTRC", data: makeCurv2Tag(0, 65535) },
+    { sig: "bTRC", data: makeCurv2Tag(0, 65535) },
+  ]);
+  assert.equal(C.isLinearICCProfile(iccCurv2Linear), true, "2-entry [0, 65535] curv RGB must be detected as linear");
+
+  const iccCurv2NonLinear = buildSyntheticICC([
+    { sig: "rTRC", data: makeCurv2Tag(0, 32768) },
+    { sig: "gTRC", data: makeCurv2Tag(0, 32768) },
+    { sig: "bTRC", data: makeCurv2Tag(0, 32768) },
+  ]);
+  assert.equal(C.isLinearICCProfile(iccCurv2NonLinear), false, "2-entry [0, 32768] curv RGB must NOT be detected as linear");
+
+  // False cases: gamma 2.2 curv & para, mixed channels, truncated/garbage/OOB
+  const iccSrgbCurv = buildSyntheticICC([
+    { sig: "rTRC", data: makeCurvTag(2.2) },
+    { sig: "gTRC", data: makeCurvTag(2.2) },
+    { sig: "bTRC", data: makeCurvTag(2.2) },
+  ]);
+  assert.equal(C.isLinearICCProfile(iccSrgbCurv), false, "gamma 2.2 curv must NOT be detected as linear");
+
+  const iccSrgbPara = buildSyntheticICC([
+    { sig: "rTRC", data: makeParaType0Tag(2.2) },
+    { sig: "gTRC", data: makeParaType0Tag(2.2) },
+    { sig: "bTRC", data: makeParaType0Tag(2.2) },
+  ]);
+  assert.equal(C.isLinearICCProfile(iccSrgbPara), false, "gamma 2.2 para must NOT be detected as linear");
+
+  const iccMixed = buildSyntheticICC([
+    { sig: "rTRC", data: makeCurvTag(1.0) },
+    { sig: "gTRC", data: makeCurvTag(1.0) },
+    { sig: "bTRC", data: makeCurvTag(2.2) },
+  ]);
+  assert.equal(C.isLinearICCProfile(iccMixed), false, "mixed linear/2.2 TRCs must return false");
+
+  assert.equal(C.isLinearICCProfile(null), false);
+  assert.equal(C.isLinearICCProfile(new Uint8Array(0)), false);
+  assert.equal(C.isLinearICCProfile(new Uint8Array(64)), false);
+  const garbage = new Uint8Array(256);
+  for (let i = 0; i < garbage.length; i++) garbage[i] = (i * 73 + 19) & 0xff;
+  assert.equal(C.isLinearICCProfile(garbage), false, "random garbage bytes must safely return false");
+});
+
+test("decodeTIFF: ICC linear auto-detect, 16-bit Deflate+Predictor=2 SubIFD Linear DNG, and Bayer/JPEG DNG rejection", async () => {
+  const { C } = loadWebModules();
+
+  // 1. Synthesized 4x3 16-bit TIFF with embedded linear ICC profile -> autoLinearized === true
+  const tw = 4, th = 3;
+  const rawU16 = new Uint16Array(tw * th * 3);
+  for (let i = 0; i < rawU16.length; i++) rawU16[i] = Math.round(((i + 1) / (rawU16.length + 1)) * 65535);
+  const stripU16 = packU16LE(rawU16);
+
+  const linearICC = buildSyntheticICC([
+    { sig: "rTRC", data: makeCurvTag(1.0) },
+    { sig: "gTRC", data: makeCurvTag(1.0) },
+    { sig: "bTRC", data: makeCurvTag(1.0) },
+  ]);
+  const srgbICC = buildSyntheticICC([
+    { sig: "rTRC", data: makeCurvTag(2.2) },
+    { sig: "gTRC", data: makeCurvTag(2.2) },
+    { sig: "bTRC", data: makeCurvTag(2.2) },
+  ]);
+
+  const makeSimpleRgb16Entries = (w, h, stripLen, iccBytes) => [
+    { tag: 256, type: 4, count: 1, val: w },
+    { tag: 257, type: 4, count: 1, val: h },
+    { tag: 258, type: 3, count: 3, bytes: packU16LE([16, 16, 16]) },
+    { tag: 259, type: 3, count: 1, val: 1 },
+    { tag: 262, type: 3, count: 1, val: 2 },
+    { tag: 273, type: 4, count: 1, val: 0 },
+    { tag: 277, type: 3, count: 1, val: 3 },
+    { tag: 278, type: 4, count: 1, val: h },
+    { tag: 279, type: 4, count: 1, val: stripLen },
+    { tag: 284, type: 3, count: 1, val: 1 },
+    { tag: 34675, type: 7, count: iccBytes.byteLength, bytes: iccBytes },
+  ];
+
+  const linTiffBuf = buildCustomTiff({
+    ifd0Entries: makeSimpleRgb16Entries(tw, th, stripU16.byteLength, linearICC),
+    ifd0Strip: stripU16,
+  });
+  const decLinTiff = await C.decodeTIFF(linTiffBuf);
+  assert.ok(decLinTiff, "ICC linear 16-bit TIFF must decode");
+  assert.equal(decLinTiff.autoLinearized, true, "ICC linear TIFF must set autoLinearized = true");
+  assert.equal(decLinTiff.isLinearDNG, false);
+  assert.equal(decLinTiff.bitDepth, 16);
+  for (let p = 0; p < tw * th; p++) {
+    for (let c = 0; c < 3; c++) {
+      assertClose(
+        decLinTiff.pixels[p * 4 + c],
+        C.linToSrgb(rawU16[p * 3 + c] / 65535),
+        1e-5,
+        `ICC linear TIFF px ${p} ch${c}`
+      );
+    }
+  }
+
+  const srgbTiffBuf = buildCustomTiff({
+    ifd0Entries: makeSimpleRgb16Entries(tw, th, stripU16.byteLength, srgbICC),
+    ifd0Strip: stripU16,
+  });
+  const decSrgbTiff = await C.decodeTIFF(srgbTiffBuf);
+  assert.ok(decSrgbTiff, "gamma 2.2 ICC TIFF must decode");
+  assert.equal(decSrgbTiff.autoLinearized, false, "gamma 2.2 ICC TIFF must keep autoLinearized = false");
+  assertClose(decSrgbTiff.pixels[0], rawU16[0] / 65535, 1e-5, "sRGB ICC TIFF must not double-linearize");
+
+  // 2. Synthesized 16-bit Deflate + Predictor=2 SubIFD Linear DNG (Photometric=34892, BlackLevel=512, WhiteLevel=60000, IFD0 Orientation=6)
+  const dw = 4, dh = 2;
+  const black = 512, white = 60000;
+  const dngRaw = new Uint16Array(dw * dh * 3);
+  for (let y = 0; y < dh; y++) {
+    for (let x = 0; x < dw; x++) {
+      const idx = (y * dw + x) * 3;
+      dngRaw[idx] = 4000 + x * 11000 + y * 5000;
+      dngRaw[idx + 1] = 2000 + x * 8000 + y * 7000;
+      dngRaw[idx + 2] = 1000 + x * 5000 + y * 9000;
+    }
+  }
+  // Apply Predictor=2 (16-bit horizontal differencing per row) before Deflate compression
+  const predU16 = new Uint16Array(dngRaw.length);
+  for (let y = 0; y < dh; y++) {
+    const rowBase = y * dw * 3;
+    for (let s = 0; s < dw * 3; s++) {
+      predU16[rowBase + s] = s < 3
+        ? dngRaw[rowBase + s]
+        : (dngRaw[rowBase + s] - dngRaw[rowBase + s - 3]) & 0xffff;
+    }
+  }
+  const dngDeflated = new Uint8Array(zlib.deflateSync(packU16LE(predU16)));
+  const thumbStrip = new Uint8Array(2 * 2 * 3);
+
+  const dngBuf = buildCustomTiff({
+    ifd0Entries: [
+      { tag: 254, type: 4, count: 1, val: 1 }, // NewSubfileType = 1 (reduced-res thumbnail)
+      { tag: 256, type: 4, count: 1, val: 2 },
+      { tag: 257, type: 4, count: 1, val: 2 },
+      { tag: 258, type: 3, count: 3, bytes: packU16LE([8, 8, 8]) },
+      { tag: 259, type: 3, count: 1, val: 1 },
+      { tag: 262, type: 3, count: 1, val: 2 },
+      { tag: 273, type: 4, count: 1, val: 0 },
+      { tag: 274, type: 3, count: 1, val: 6 }, // Orientation = 6 (90 deg CW), inherited by SubIFD
+      { tag: 277, type: 3, count: 1, val: 3 },
+      { tag: 278, type: 4, count: 1, val: 2 },
+      { tag: 279, type: 4, count: 1, val: thumbStrip.byteLength },
+      { tag: 284, type: 3, count: 1, val: 1 },
+    ],
+    ifd0Strip: thumbStrip,
+    subIfdEntries: [
+      { tag: 254, type: 4, count: 1, val: 0 }, // Primary full-res image
+      { tag: 256, type: 4, count: 1, val: dw },
+      { tag: 257, type: 4, count: 1, val: dh },
+      { tag: 258, type: 3, count: 3, bytes: packU16LE([16, 16, 16]) },
+      { tag: 259, type: 3, count: 1, val: 8 }, // Deflate
+      { tag: 262, type: 3, count: 1, val: 34892 }, // Photometric = LinearRaw
+      { tag: 273, type: 4, count: 1, val: 0 },
+      { tag: 277, type: 3, count: 1, val: 3 },
+      { tag: 278, type: 4, count: 1, val: dh },
+      { tag: 279, type: 4, count: 1, val: dngDeflated.byteLength },
+      { tag: 284, type: 3, count: 1, val: 1 },
+      { tag: 317, type: 3, count: 1, val: 2 }, // Predictor = 2 (horizontal differencing)
+      { tag: 50714, type: 4, count: 3, bytes: packU32LE([black, black, black]) },
+      { tag: 50717, type: 4, count: 3, bytes: packU32LE([white, white, white]) },
+    ],
+    subIfdStrip: dngDeflated,
+  });
+
+  const decDng = await C.decodeTIFF(dngBuf, { allowLinearDNG: true });
+  assert.ok(decDng, "16-bit Deflate+Predictor=2 SubIFD Linear DNG must decode");
+  assert.equal(decDng.isLinearDNG, true);
+  assert.equal(decDng.autoLinearized, true);
+  assert.equal(decDng.bitDepth, 16);
+  // IFD0 Orientation=6 swaps 4x2 -> 2x4
+  assert.equal(decDng.width, dh, "IFD0 Orientation=6 must rotate width to dh");
+  assert.equal(decDng.height, dw, "IFD0 Orientation=6 must rotate height to dw");
+  for (let y = 0; y < dh; y++) {
+    for (let x = 0; x < dw; x++) {
+      const dx = dh - 1 - y;
+      const dy = x;
+      const di = (dy * decDng.width + dx) * 4;
+      const si = (y * dw + x) * 3;
+      for (let c = 0; c < 3; c++) {
+        const norm = Math.min(1, Math.max(0, (dngRaw[si + c] - black) / (white - black)));
+        assertClose(decDng.pixels[di + c], C.linToSrgb(norm), 1e-4, `Linear DNG (${x},${y})->(${dx},${dy}) ch${c}`);
+      }
+    }
+  }
+
+  // 3. Reject CFA Bayer (Photometric=32803, spp=1) and JPEG-compressed (Compression=7) DNGs with friendly error
+  const bayerStrip = new Uint8Array(4 * 4 * 2);
+  const bayerDngBuf = buildCustomTiff({
+    ifd0Entries: [
+      { tag: 254, type: 4, count: 1, val: 0 },
+      { tag: 256, type: 4, count: 1, val: 4 },
+      { tag: 257, type: 4, count: 1, val: 4 },
+      { tag: 258, type: 3, count: 1, val: 16 },
+      { tag: 259, type: 3, count: 1, val: 8 },
+      { tag: 262, type: 3, count: 1, val: 32803 }, // CFA Bayer
+      { tag: 273, type: 4, count: 1, val: 0 },
+      { tag: 277, type: 3, count: 1, val: 1 },
+      { tag: 278, type: 4, count: 1, val: 4 },
+      { tag: 279, type: 4, count: 1, val: bayerStrip.byteLength },
+      { tag: 284, type: 3, count: 1, val: 1 },
+    ],
+    ifd0Strip: bayerStrip,
+  });
+  await assert.rejects(
+    () => C.decodeTIFF(bayerDngBuf, { allowLinearDNG: true }),
+    /compressed DNG variant is not supported/i,
+    "CFA Bayer compressed DNG must be rejected with friendly error"
+  );
+
+  const jpegDngBuf = buildCustomTiff({
+    ifd0Entries: [
+      { tag: 254, type: 4, count: 1, val: 0 },
+      { tag: 256, type: 4, count: 1, val: 4 },
+      { tag: 257, type: 4, count: 1, val: 4 },
+      { tag: 258, type: 3, count: 3, bytes: packU16LE([16, 16, 16]) },
+      { tag: 259, type: 3, count: 1, val: 7 }, // JPEG compression
+      { tag: 262, type: 3, count: 1, val: 34892 },
+      { tag: 273, type: 4, count: 1, val: 0 },
+      { tag: 277, type: 3, count: 1, val: 3 },
+      { tag: 278, type: 4, count: 1, val: 4 },
+      { tag: 279, type: 4, count: 1, val: 16 },
+      { tag: 284, type: 3, count: 1, val: 1 },
+    ],
+    ifd0Strip: new Uint8Array(16),
+  });
+  await assert.rejects(
+    () => C.decodeTIFF(jpegDngBuf, { allowLinearDNG: true }),
+    /compressed DNG variant is not supported/i,
+    "JPEG-compressed DNG must be rejected with friendly error"
+  );
+
+  // 4. Reject Lossy YCbCr primary SubIFD (Photometric=6, Compression=7) even when IFD0 has an uncompressed RGB thumbnail
+  const ycbcrSubStrip = new Uint8Array(32);
+  const ycbcrDngBuf = buildCustomTiff({
+    ifd0Entries: [
+      { tag: 254, type: 4, count: 1, val: 1 }, // Reduced-resolution thumbnail
+      { tag: 256, type: 4, count: 1, val: 4 },
+      { tag: 257, type: 4, count: 1, val: 4 },
+      { tag: 258, type: 3, count: 3, bytes: packU16LE([8, 8, 8]) },
+      { tag: 259, type: 3, count: 1, val: 1 }, // Uncompressed RGB thumbnail
+      { tag: 262, type: 3, count: 1, val: 2 },
+      { tag: 273, type: 4, count: 1, val: 0 },
+      { tag: 277, type: 3, count: 1, val: 3 },
+      { tag: 278, type: 4, count: 1, val: 4 },
+      { tag: 279, type: 4, count: 1, val: 4 * 4 * 3 },
+      { tag: 284, type: 3, count: 1, val: 1 },
+    ],
+    ifd0Strip: new Uint8Array(4 * 4 * 3),
+    subIfdEntries: [
+      { tag: 254, type: 4, count: 1, val: 0 }, // Primary full-res image
+      { tag: 256, type: 4, count: 1, val: 64 },
+      { tag: 257, type: 4, count: 1, val: 48 },
+      { tag: 258, type: 3, count: 3, bytes: packU16LE([8, 8, 8]) },
+      { tag: 259, type: 3, count: 1, val: 7 }, // Lossy JPEG
+      { tag: 262, type: 3, count: 1, val: 6 }, // Photometric = YCbCr
+      { tag: 273, type: 4, count: 1, val: 0 },
+      { tag: 277, type: 3, count: 1, val: 3 },
+      { tag: 278, type: 4, count: 1, val: 48 },
+      { tag: 279, type: 4, count: 1, val: ycbcrSubStrip.byteLength },
+      { tag: 284, type: 3, count: 1, val: 1 },
+    ],
+    subIfdStrip: ycbcrSubStrip,
+  });
+  await assert.rejects(
+    () => C.decodeTIFF(ycbcrDngBuf, { allowLinearDNG: true }),
+    /compressed DNG variant is not supported/i,
+    "Lossy YCbCr primary SubIFD must be rejected rather than silently decoding IFD0 RGB thumbnail"
+  );
 });

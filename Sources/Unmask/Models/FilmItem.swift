@@ -71,6 +71,8 @@ extension FilmEditRecipe {
             && abs(saturation - other.saturation) < 1e-4
             && flipHorizontal == other.flipHorizontal
             && (((rotationQuarterTurns % 4) + 4) % 4) == (((other.rotationQuarterTurns % 4) + 4) % 4)
+            && abs(straightenDegrees - other.straightenDegrees) < 1e-4
+            && linearInput == other.linearInput
     }
 
     /// True when the recipe has no edits compared to a fresh default `FilmEditRecipe()`.
@@ -98,6 +100,8 @@ public final class FilmItem: Identifiable, ObservableObject {
     public let isSyntheticSample: Bool
     public let fileFormatBadge: String
     public let dimensionsDescription: String
+    /// True when the source file embedded a linear (gamma ~1.0) ICC profile that macOS ColorSync already converted to sRGB.
+    public let hasAutoLinearizedICC: Bool
     public let nativeWidth: Int
     public let nativeHeight: Int
 
@@ -129,6 +133,7 @@ public final class FilmItem: Identifiable, ObservableObject {
         isSyntheticSample: Bool = false,
         fileFormatBadge: String,
         dimensionsDescription: String,
+        hasAutoLinearizedICC: Bool = false,
         nativeWidth: Int? = nil,
         nativeHeight: Int? = nil,
         fullWidth: Int,
@@ -146,6 +151,7 @@ public final class FilmItem: Identifiable, ObservableObject {
         self.isSyntheticSample = isSyntheticSample
         self.fileFormatBadge = fileFormatBadge
         self.dimensionsDescription = dimensionsDescription
+        self.hasAutoLinearizedICC = hasAutoLinearizedICC
         self.nativeWidth = nativeWidth ?? fullWidth
         self.nativeHeight = nativeHeight ?? fullHeight
         self.fullWidth = fullWidth
@@ -159,6 +165,20 @@ public final class FilmItem: Identifiable, ObservableObject {
     }
 
     // MARK: - Snapshots & memory management
+
+    /// True when this frame originates from a TIFF file (enables the Linear input gamma 1.0 UI).
+    public var isTIFFSource: Bool {
+        if let ext = sourceURL?.pathExtension.lowercased() {
+            return ext == "tif" || ext == "tiff"
+        }
+        let badge = fileFormatBadge.uppercased()
+        return badge == "TIF" || badge == "TIFF"
+    }
+
+    /// True when manual `Linear input (γ 1.0)` toggling is valid (TIFF without an auto-converted linear ICC profile).
+    public var canToggleLinearInput: Bool {
+        isTIFFSource && !hasAutoLinearizedICC
+    }
 
     /// True when the working-resolution preview buffer is resident in memory.
     public var hasFullPixels: Bool {
@@ -194,6 +214,7 @@ public final class FilmItem: Identifiable, ObservableObject {
             isSyntheticSample: isSyntheticSample,
             fileFormatBadge: fileFormatBadge,
             dimensionsDescription: dimensionsDescription,
+            hasAutoLinearizedICC: hasAutoLinearizedICC,
             nativeWidth: nativeWidth,
             nativeHeight: nativeHeight,
             fullWidth: fullWidth,
@@ -217,6 +238,7 @@ public final class FilmItem: Identifiable, ObservableObject {
             isSyntheticSample: isSyntheticSample,
             fileFormatBadge: fileFormatBadge,
             dimensionsDescription: dimensionsDescription,
+            hasAutoLinearizedICC: hasAutoLinearizedICC,
             nativeWidth: nativeWidth,
             nativeHeight: nativeHeight,
             fullWidth: fullWidth,
@@ -233,8 +255,11 @@ public final class FilmItem: Identifiable, ObservableObject {
     /// Lightweight immutable snapshot for full-resolution export.
     /// File-backed frames omit `fullPixelsRGBA` / `analysisPixelsRGBA` (saving ~70 MB/frame) because
     /// `MetalFilmProcessor.exportProcessedImage` decodes directly from `sourceURL`.
+    /// Always forces `isConverted = true` so negative inspection (`⌘I` / Convert Negative toggle) never leaks into exported files.
     public func exportSnapshot() -> FilmItem {
         let keepPixels = (sourceURL == nil || isSyntheticSample)
+        var exportRecipe = recipe
+        exportRecipe.isConverted = true
         return FilmItem(
             id: id,
             sourceURL: sourceURL,
@@ -242,6 +267,7 @@ public final class FilmItem: Identifiable, ObservableObject {
             isSyntheticSample: isSyntheticSample,
             fileFormatBadge: fileFormatBadge,
             dimensionsDescription: dimensionsDescription,
+            hasAutoLinearizedICC: hasAutoLinearizedICC,
             nativeWidth: nativeWidth,
             nativeHeight: nativeHeight,
             fullWidth: fullWidth,
@@ -251,7 +277,7 @@ public final class FilmItem: Identifiable, ObservableObject {
             analysisHeight: analysisHeight,
             analysisPixelsRGBA: keepPixels ? analysisPixelsRGBA : [],
             frameStats: frameStats,
-            recipe: recipe
+            recipe: exportRecipe
         )
     }
 
@@ -339,8 +365,11 @@ public final class FilmItem: Identifiable, ObservableObject {
     public func loadSidecarIfAvailable() {
         guard let url = recipeStorageURL,
               let data = try? Data(contentsOf: url),
-              let savedRecipe = try? JSONDecoder().decode(FilmEditRecipe.self, from: data) else {
+              var savedRecipe = try? JSONDecoder().decode(FilmEditRecipe.self, from: data) else {
             return
+        }
+        if hasAutoLinearizedICC {
+            savedRecipe.linearInput = false
         }
         self.recipe = savedRecipe
     }

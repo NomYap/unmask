@@ -1,4 +1,4 @@
-/* Unmask v0.3.6 Web Studio · Viewport, Histogram, Focus Loupe, Crop, Pickers, Fullscreen & Filmstrip
+/* Unmask v0.3.7 Web Studio · Viewport, Histogram, Focus Loupe, Crop, Pickers, Fullscreen & Filmstrip
    Renders onto WebGL2 / Canvas2D and keeps the inspector synchronized with active frame state. */
 
 (function () {
@@ -11,11 +11,24 @@
   const consts = S.consts;
 
   let thumbCanvas = null;
+  let cropPresetBase = null;
 
   function initRenderer() {
     state.renderer = new C.UnmaskRenderer(S.dom.previewCanvas);
     thumbCanvas = document.createElement("canvas");
     return state.renderer;
+  }
+
+  function formatTiltDegrees(deg) {
+    const v = Number.isFinite(deg) ? Math.round(deg * 10) / 10 : 0;
+    if (Math.abs(v) < 0.05) return "0.0°";
+    return `${v > 0 ? "+" : ""}${v.toFixed(1)}°`;
+  }
+
+  function formatCropHudText(frame, crop, tiltDeg) {
+    const draftDims = S.getOutputDimsForFrame(frame, Object.assign({}, frame.recipe, { crop }));
+    const tiltPart = Math.abs(tiltDeg || 0) >= 0.05 ? ` · ${formatTiltDegrees(tiltDeg)}` : "";
+    return `Crop · ${draftDims.width} × ${draftDims.height} px${tiltPart} · Enter to apply · Esc to cancel`;
   }
 
   // ---------- Thumbnails & Filmstrip (Amber Rebate Codes 01A, 02A...) ----------
@@ -197,8 +210,8 @@
     const baseH = previewCanvas ? previewCanvas.offsetHeight : 0;
     let scale100 = 2.0;
     if (frame && baseW > 2 && baseH > 2) {
-      const pw = frame.previewWidth || previewCanvas.width || baseW;
-      const ph = frame.previewHeight || previewCanvas.height || baseH;
+      const pw = previewCanvas.width || frame.previewWidth || baseW;
+      const ph = previewCanvas.height || frame.previewHeight || baseH;
       const nativeRatio = Math.max(pw / baseW, ph / baseH);
       scale100 = Math.min(3.0, Math.max(2.0, nativeRatio));
     }
@@ -313,6 +326,9 @@
     const frame = S.getActiveFrame();
     if (dom.btnPickNeutral) {
       dom.btnPickNeutral.disabled = dis || !frame || frame.recipe.conversionModel === 2;
+    }
+    if (dom.chkLinearInput) {
+      dom.chkLinearInput.disabled = dis || !frame || !frame.isTIFFSource || Boolean(frame.autoLinearized);
     }
     for (const s of consts.SLIDERS) S.$(s.id).disabled = dis;
     document.querySelectorAll(".mode-seg-btn").forEach((b) => { b.disabled = dis; });
@@ -637,13 +653,33 @@
     );
 
     const hasCrop = loaded && !!S.normalizeCropRect(recipe.crop);
+    const savedTilt = Number.isFinite(recipe.straightenDegrees) ? recipe.straightenDegrees : 0;
+    const hasTilt = loaded && Math.abs(savedTilt) >= 0.05;
     if (dom.btnCrop) {
       dom.btnCrop.classList.toggle("btn-active-amber", loaded && state.isCropping);
-      dom.btnCrop.classList.toggle("btn-active", hasCrop && !state.isCropping);
+      dom.btnCrop.classList.toggle("btn-active", (hasCrop || hasTilt) && !state.isCropping);
+      dom.btnCrop.classList.toggle("has-angle", hasTilt && !state.isCropping);
       dom.btnCrop.setAttribute("aria-pressed", String(loaded && state.isCropping));
+      dom.btnCrop.title = hasTilt
+        ? `Crop & straighten · now ${formatTiltDegrees(savedTilt)} (C)`
+        : "Crop & straighten frame (C)";
+    }
+    if (dom.cropAngleBadge) {
+      dom.cropAngleBadge.hidden = !(hasTilt && !state.isCropping);
+      dom.cropAngleBadge.textContent = hasTilt ? formatTiltDegrees(savedTilt) : "";
     }
     if (dom.cropBar) {
       dom.cropBar.hidden = !(loaded && state.isCropping);
+    }
+    const activeTilt = state.isCropping ? state.straightenDraft : savedTilt;
+    if (dom.slStraighten) {
+      dom.slStraighten.value = (Number.isFinite(activeTilt) ? activeTilt : 0).toFixed(1);
+      dom.slStraighten.disabled = !loaded || state.isBusy || !state.isCropping;
+    }
+    if (dom.btnStraightenVal) {
+      dom.btnStraightenVal.textContent = formatTiltDegrees(activeTilt);
+      dom.btnStraightenVal.classList.toggle("is-nonzero", Math.abs(activeTilt) >= 0.05);
+      dom.btnStraightenVal.disabled = !loaded || state.isBusy || !state.isCropping;
     }
     if (dom.btnCropApplyRoll) {
       dom.btnCropApplyRoll.hidden = state.frames.length < 2;
@@ -651,6 +687,21 @@
     }
     if (dom.cropOverlay) {
       dom.cropOverlay.hidden = !(loaded && state.isCropping);
+      dom.cropOverlay.classList.toggle("is-levelling", loaded && state.isCropping && state.isAdjustingStraighten);
+    }
+    if (dom.linearInputRow) {
+      const showLinear = loaded && Boolean(frame.isTIFFSource);
+      dom.linearInputRow.hidden = !showLinear;
+      if (showLinear) {
+        const autoLin = Boolean(frame.autoLinearized);
+        if (dom.chkLinearInput) {
+          dom.chkLinearInput.checked = !autoLin && Boolean(recipe.linearInput);
+          dom.chkLinearInput.disabled = state.isBusy || autoLin;
+        }
+        if (dom.linearAutoBadge) {
+          dom.linearAutoBadge.hidden = !autoLin;
+        }
+      }
     }
 
     const isPickingBase = loaded && state.isPickingBase;
@@ -686,8 +737,7 @@
       dom.stageInfo.textContent = `${countPrefix}${frame.title} · ${rawTag}${frame.nativeWidth} × ${frame.nativeHeight} px`;
 
       if (state.isCropping && state.cropDraft) {
-        const draftDims = S.getOutputDimsForFrame(frame, Object.assign({}, recipe, { crop: state.cropDraft }));
-        dom.hudPill.textContent = `Crop · ${draftDims.width} × ${draftDims.height} px · Enter to apply · Esc to cancel`;
+        dom.hudPill.textContent = formatCropHudText(frame, state.cropDraft, state.straightenDraft);
         dom.hudPill.classList.add("visible", "amber");
       } else if (isPickingBase) {
         dom.hudPill.textContent = "Click the blank film border (the unexposed edge) · Esc to cancel";
@@ -778,9 +828,12 @@
         state.uploadedFrameId = current.id;
       }
       const stats = S.effectiveStatsFor(current);
-      const viewportRecipe = state.showingBefore
-        ? Object.assign({}, current.recipe, { isConverted: false })
-        : current.recipe;
+      let viewportRecipe = current.recipe;
+      if (state.showingBefore || state.isCropping) {
+        viewportRecipe = Object.assign({}, current.recipe);
+        if (state.showingBefore) viewportRecipe.isConverted = false;
+        if (state.isCropping) viewportRecipe.straightenDegrees = state.straightenDraft;
+      }
       state.renderer.render(viewportRecipe, stats, state.isCropping ? { ignoreCrop: true } : undefined);
       const hist = state.renderer.computeHistogram();
       drawHistogram(hist);
@@ -794,21 +847,32 @@
   }
 
   // ---------- Interactive Non-Destructive Crop (Smart 3.5% Default Inset) ----------
+  function getPostRotationDims(frame) {
+    if (!frame) return { width: 3, height: 2 };
+    const dims = S.getOutputDimsForFrame(frame, Object.assign({}, frame.recipe, { crop: null }));
+    return {
+      width: Math.max(dims.fullWidth, 1),
+      height: Math.max(dims.fullHeight, 1),
+    };
+  }
+
   function getCropAspectTargetRatio(frame, aspectKey) {
-    if (aspectKey === "3:2") return 3 / 2;
-    if (aspectKey === "4:5") return 4 / 5;
     if (aspectKey === "1:1") return 1;
+    const dims = getPostRotationDims(frame);
+    const isLandscape = dims.width >= dims.height;
+    if (aspectKey === "3:2") return isLandscape ? (3 / 2) : (2 / 3);
+    if (aspectKey === "4:3") return isLandscape ? (4 / 3) : (3 / 4);
+    if (aspectKey === "6:7") return isLandscape ? (7 / 6) : (6 / 7);
+    if (aspectKey === "4:5") return isLandscape ? (5 / 4) : (4 / 5);
     if (aspectKey === "original" && frame) {
-      const dims = S.getOutputDimsForFrame(frame, Object.assign({}, frame.recipe, { crop: null }));
-      return dims.fullWidth / Math.max(dims.fullHeight, 1);
+      return dims.width / dims.height;
     }
     return null;
   }
 
   function getPostRotationAspect(frame) {
-    if (!frame) return 1.5;
-    const dims = S.getOutputDimsForFrame(frame, Object.assign({}, frame.recipe, { crop: null }));
-    return dims.fullWidth / Math.max(dims.fullHeight, 1);
+    const dims = getPostRotationDims(frame);
+    return dims.width / dims.height;
   }
 
   function fitAspectCrop(baseRect, targetRatio, imgAspect) {
@@ -899,7 +963,10 @@
     state.demoHintVisible = false;
     state.isCropping = true;
     state.cropAspect = "free";
+    cropPresetBase = null;
     state.cropDraft = S.cloneCrop(frame.recipe.crop) || { x: 0.035, y: 0.035, w: 0.93, h: 0.93 };
+    state.straightenDraft = Number.isFinite(frame.recipe.straightenDegrees) ? frame.recipe.straightenDegrees : 0;
+    state.isAdjustingStraighten = false;
     updateCropAspectButtons();
     syncControlsFromRecipe();
     scheduleRender();
@@ -910,6 +977,9 @@
     state.isCropping = false;
     state.cropDraft = null;
     state.cropDrag = null;
+    state.straightenDraft = 0;
+    state.isAdjustingStraighten = false;
+    cropPresetBase = null;
     syncControlsFromRecipe();
     scheduleRender();
   }
@@ -917,15 +987,22 @@
   function applyCropToTargets(targets, sourceFrame) {
     if (!state.isCropping || !state.cropDraft) return;
     const normalized = S.normalizeCropRect(state.cropDraft);
+    const rawTilt = Number.isFinite(state.straightenDraft) ? Math.min(Math.max(state.straightenDraft, -10), 10) : 0;
+    const committedTilt = Math.abs(rawTilt) >= 0.05 ? Math.round(rawTilt * 10) / 10 : 0;
     const src = sourceFrame || S.getActiveFrame();
     const srcRecipe = src ? S.cloneRecipe(src.recipe) : null;
     state.isCropping = false;
     state.cropDraft = null;
     state.cropDrag = null;
+    state.straightenDraft = 0;
+    state.isAdjustingStraighten = false;
+    cropPresetBase = null;
     S.applyRecipeMutation(targets, (f) => {
       f.recipe.crop = srcRecipe && normalized
         ? S.transformCropBetweenOrientations(normalized, srcRecipe, f.recipe)
         : S.cloneCrop(normalized);
+      const flipDiff = srcRecipe && Boolean(f.recipe.flipHorizontal) !== Boolean(srcRecipe.flipHorizontal);
+      f.recipe.straightenDegrees = flipDiff ? (committedTilt === 0 ? 0 : -committedTilt) : committedTilt;
     });
     syncControlsFromRecipe();
     scheduleRender();
@@ -1203,12 +1280,64 @@
         updateCropAspectButtons();
         const targetRatio = getCropAspectTargetRatio(frame, state.cropAspect);
         if (targetRatio) {
-          state.cropDraft = fitAspectCrop(state.cropDraft, targetRatio, getPostRotationAspect(frame));
+          if (!cropPresetBase) {
+            cropPresetBase = S.cloneCrop(state.cropDraft);
+          }
+          state.cropDraft = fitAspectCrop(cropPresetBase, targetRatio, getPostRotationAspect(frame));
+        } else {
+          cropPresetBase = null;
         }
         syncControlsFromRecipe();
         syncCropOverlayGeometry();
       });
     });
+
+    if (dom.slStraighten) {
+      const beginStraighten = () => {
+        if (!state.isCropping || state.isBusy) return;
+        state.isAdjustingStraighten = true;
+        if (dom.cropOverlay) dom.cropOverlay.classList.add("is-levelling");
+      };
+      const endStraighten = () => {
+        if (!state.isAdjustingStraighten) return;
+        state.isAdjustingStraighten = false;
+        if (dom.cropOverlay) dom.cropOverlay.classList.remove("is-levelling");
+      };
+      const resetDraftTilt = () => {
+        if (!state.isCropping || state.isBusy) return;
+        state.straightenDraft = 0;
+        state.isAdjustingStraighten = false;
+        syncControlsFromRecipe();
+        scheduleRender();
+      };
+
+      dom.slStraighten.addEventListener("pointerdown", beginStraighten);
+      dom.slStraighten.addEventListener("mousedown", beginStraighten);
+      dom.slStraighten.addEventListener("touchstart", beginStraighten, { passive: true });
+      dom.slStraighten.addEventListener("input", () => {
+        const frame = S.getActiveFrame();
+        if (!frame || !state.isCropping || state.isBusy) return;
+        const val = parseFloat(dom.slStraighten.value);
+        state.straightenDraft = Number.isFinite(val) ? Math.min(Math.max(Math.round(val * 10) / 10, -10), 10) : 0;
+        if (dom.btnStraightenVal) {
+          dom.btnStraightenVal.textContent = formatTiltDegrees(state.straightenDraft);
+          dom.btnStraightenVal.classList.toggle("is-nonzero", Math.abs(state.straightenDraft) >= 0.05);
+        }
+        if (state.cropDraft) {
+          dom.hudPill.textContent = formatCropHudText(frame, state.cropDraft, state.straightenDraft);
+        }
+        scheduleRender();
+      });
+      dom.slStraighten.addEventListener("change", endStraighten);
+      dom.slStraighten.addEventListener("blur", endStraighten);
+      dom.slStraighten.addEventListener("dblclick", resetDraftTilt);
+      window.addEventListener("pointerup", endStraighten);
+      window.addEventListener("pointercancel", endStraighten);
+
+      if (dom.btnStraightenVal) {
+        dom.btnStraightenVal.addEventListener("click", resetDraftTilt);
+      }
+    }
 
     if (dom.btnCropApply) {
       dom.btnCropApply.addEventListener("click", () => {
@@ -1220,7 +1349,7 @@
       dom.btnCropApplyRoll.addEventListener("click", () => {
         if (state.frames.length >= 2) {
           applyCropToTargets(state.frames, S.getActiveFrame());
-          S.announce(`Cropped all ${state.frames.length} frames.`);
+          S.announce(`Applied crop and tilt to all ${state.frames.length} frames.`);
         }
       });
     }
@@ -1228,10 +1357,14 @@
       dom.btnCropReset.addEventListener("click", () => {
         if (!state.isCropping) return;
         state.cropAspect = "free";
+        cropPresetBase = null;
         state.cropDraft = { x: 0, y: 0, w: 1, h: 1 };
+        state.straightenDraft = 0;
+        state.isAdjustingStraighten = false;
         updateCropAspectButtons();
         syncControlsFromRecipe();
         syncCropOverlayGeometry();
+        scheduleRender();
       });
     }
     if (dom.btnCropCancel) {
@@ -1248,6 +1381,7 @@
         const rect = dom.cropOverlay.getBoundingClientRect();
         if (rect.width < 2 || rect.height < 2) return;
         e.preventDefault();
+        cropPresetBase = null;
         state.cropDrag = {
           action,
           pointerId: e.pointerId,
@@ -1269,8 +1403,7 @@
         const dy = (e.clientY - d.startY) / d.rectH;
         state.cropDraft = applyCropDrag(d.action, d.startCrop, dx, dy, frame);
         syncCropOverlayGeometry();
-        const draftDims = S.getOutputDimsForFrame(frame, Object.assign({}, frame.recipe, { crop: state.cropDraft }));
-        dom.hudPill.textContent = `Crop · ${draftDims.width} × ${draftDims.height} px · Enter to apply · Esc to cancel`;
+        dom.hudPill.textContent = formatCropHudText(frame, state.cropDraft, state.straightenDraft);
         updateExportUI();
       });
 
@@ -1353,13 +1486,16 @@
       const rect = previewCanvas.getBoundingClientRect();
       const u = (e.clientX - rect.left) / Math.max(rect.width, 1);
       const v = (e.clientY - rect.top) / Math.max(rect.height, 1);
-      const src = C.sourceCoordinates(u, v, frame.recipe);
+      const src = typeof C.displayUVToSourceUV === "function"
+        ? C.displayUVToSourceUV(u, v, frame.previewWidth, frame.previewHeight, frame.recipe)
+        : C.sourceCoordinates(u, v, frame.recipe, { srcW: frame.previewWidth, srcH: frame.previewHeight });
+      const sampleOpts = { linearInput: Boolean(frame.recipe.linearInput) };
 
       if (state.isPickingNeutral) {
         state.isPickingNeutral = false;
         const sample = typeof C.sampleSourcePatchMedian === "function"
-          ? C.sampleSourcePatchMedian(frame.previewPixels, frame.previewWidth, frame.previewHeight, src.u, src.v, 4)
-          : C.sampleFilmBase(frame.previewPixels, frame.previewWidth, frame.previewHeight, src.u, src.v);
+          ? C.sampleSourcePatchMedian(frame.previewPixels, frame.previewWidth, frame.previewHeight, src.u, src.v, 4, sampleOpts)
+          : C.sampleFilmBase(frame.previewPixels, frame.previewWidth, frame.previewHeight, src.u, src.v, sampleOpts);
         const activeStats = S.effectiveStatsFor(frame);
         const res = typeof C.solveNeutralWhiteBalance === "function"
           ? C.solveNeutralWhiteBalance(sample, activeStats, frame.recipe)
@@ -1393,7 +1529,7 @@
         return;
       }
 
-      const sampled = C.sampleFilmBase(frame.previewPixels, frame.previewWidth, frame.previewHeight, src.u, src.v);
+      const sampled = C.sampleFilmBase(frame.previewPixels, frame.previewWidth, frame.previewHeight, src.u, src.v, sampleOpts);
       const [linR, linG, linB] = sampled;
       const isDeadHolder = Math.max(linR, linG, linB) < 0.02;
       const isWhiteBacklight =

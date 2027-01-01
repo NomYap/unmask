@@ -1,4 +1,4 @@
-/* Unmask v0.3.6 Web Studio · Decoding & Full-Resolution Export (Single, Folder, Streaming ZIP64)
+/* Unmask v0.3.7 Web Studio · Decoding & Full-Resolution Export (Single, Folder, Streaming ZIP64)
    Snapshots export format/quality/scale & recipe upfront; never silently overwrites files on disk. */
 
 (function () {
@@ -17,7 +17,31 @@
       if (!R || typeof R.decodeRawFile !== "function") {
         throw new Error("RAW support isn’t available in this build.");
       }
-      return R.decodeRawFile(file, { halfSize, maxDim, signal, onProgress });
+      try {
+        return await R.decodeRawFile(file, { halfSize, maxDim, signal, onProgress });
+      } catch (err) {
+        if (err && err.name === "AbortError") throw err;
+        if (S.getFileExtension(file && file.name) === "dng" && C && typeof C.decodeTIFF === "function") {
+          const ab = await file.arrayBuffer();
+          if (signal && signal.aborted) {
+            throw new DOMException("Cancelled", "AbortError");
+          }
+          const tiff = await C.decodeTIFF(ab, { allowLinearDNG: true });
+          if (tiff) {
+            return {
+              pixels: tiff.pixels,
+              width: tiff.width,
+              height: tiff.height,
+              nativeWidth: tiff.width,
+              nativeHeight: tiff.height,
+              bitDepth: tiff.bitDepth || 16,
+              autoLinearized: Boolean(tiff.autoLinearized),
+              isLinearDNG: Boolean(tiff.isLinearDNG),
+            };
+          }
+        }
+        throw err;
+      }
     }
     if (signal && signal.aborted) {
       throw new DOMException("Cancelled", "AbortError");
@@ -138,15 +162,26 @@
       const exportRecipe = recipeSrc.isConverted
         ? recipeSrc
         : Object.assign({}, recipeSrc, { isConverted: true });
-      if (exportRecipe.hasCustomFilmBase && frame.statsDirty) {
-        const customBase = [
-          exportRecipe.customFilmBaseR,
-          exportRecipe.customFilmBaseG,
-          exportRecipe.customFilmBaseB,
-        ];
-        const sample = C.downsampleFloatRGBA(full.pixels, full.width, full.height, consts.PREVIEW_MAX_DIM);
-        frame.frameStats = C.analyzeFrame(sample.pixels, sample.width, sample.height, { customBase });
+      if (frame.statsDirty) {
+        const linearInput = Boolean(exportRecipe.linearInput);
+        const sample = C.downsampleFloatRGBA(full.pixels, full.width, full.height, consts.PREVIEW_MAX_DIM, { linearInput });
+        const analyzeOpts = { linearInput };
+        if (exportRecipe.hasCustomFilmBase) {
+          analyzeOpts.customBase = [
+            exportRecipe.customFilmBaseR,
+            exportRecipe.customFilmBaseG,
+            exportRecipe.customFilmBaseB,
+          ];
+        }
+        frame.frameStats = C.analyzeFrame(sample.pixels, sample.width, sample.height, analyzeOpts);
+        if (!exportRecipe.hasCustomFilmBase) {
+          frame.autoFrameStats = frame.frameStats;
+          frame.autoStatsLinearInput = linearInput;
+        }
         frame.statsDirty = false;
+        if (state.useRollAnalysis) {
+          S.recomputeRollStats();
+        }
       }
       const stats = S.effectiveStatsFor(frame);
       const metadata = S.buildExportMetadata(frame);
@@ -188,9 +223,19 @@
     }
   }
 
+  function commitPendingCropBeforeExport() {
+    if (state.isCropping && state.cropDraft) {
+      const activeFrame = S.getActiveFrame();
+      if (activeFrame && typeof S.applyCropToTargets === "function") {
+        S.applyCropToTargets(activeFrame, activeFrame);
+      }
+    }
+  }
+
   async function exportSingleFrame() {
     const frame = S.getActiveFrame();
     if (!frame || state.isBusy) return;
+    commitPendingCropBeforeExport();
     S.hideNotice();
     S.abortPendingPreviewLoad();
 
@@ -239,6 +284,7 @@
   async function exportBatch({ toFolder }) {
     const targets = S.getBatchExportTargets();
     if (!targets.length || state.isBusy) return;
+    commitPendingCropBeforeExport();
     S.hideNotice();
     S.abortPendingPreviewLoad();
 
@@ -367,6 +413,7 @@
     computeBlobCrc32,
     resolveUniqueFolderFilename,
     renderFrameExportBlob,
+    commitPendingCropBeforeExport,
     exportSingleFrame,
     exportBatch,
   });
