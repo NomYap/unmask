@@ -144,10 +144,10 @@
             <div class="toolbar-group">
               <input type="file" id="fileInput" multiple accept=".nef,.nrw,.cr2,.cr3,.arw,.dng,.raf,.orf,.rw2,.pef,.srw,.erf,.3fr,.fff,.iiq,.mos,.rwl,.x3f,.tif,.tiff,.jpg,.jpeg,.png,.webp,image/*" hidden />
               <button type="button" class="tbtn tbtn-primary" id="btnOpenFile">
-                <svg class="ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3l1.6 1.8H14a1.5 1.5 0 0 1 1.5 1.5v6.2A1.5 1.5 0 0 1 14 15H4a1.5 1.5 0 0 1-1.5-1.5v-8z"/>
+                <svg class="ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 3.5v11M3.5 9h11"/>
                 </svg>
-                <span>Open Scans</span>
+                <span>Add Scans</span>
               </button>
               <button type="button" class="tbtn" id="btnTrySample" hidden>Try Sample</button>
             </div>
@@ -184,14 +184,11 @@
                   <path d="M9 2.5v13M5.8 5.2L2.5 13h3.3V5.2zM12.2 5.2L15.5 13h-3.3V5.2z"/>
                 </svg>
               </button>
-              <button type="button" class="tbtn tbtn-icon" id="btnRotateCCW" aria-pressed="false" title="Rotate left 90° (⌘[ / Ctrl+[)" aria-label="Rotate 90 degrees counter-clockwise" disabled>
+              <button type="button" class="tbtn tbtn-icon" id="btnRotate" aria-pressed="false" title="Rotate 90° left (⌥-click / Alt-click for right · ⌘[ / ⌘])" aria-label="Rotate 90 degrees left" disabled>
                 <svg class="ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M4.5 5.2A5.5 5.5 0 1 1 3.5 9M4.5 2.5v3h3"/>
-                </svg>
-              </button>
-              <button type="button" class="tbtn tbtn-icon" id="btnRotate" aria-pressed="false" title="Rotate right 90° (⌘] / Ctrl+])" aria-label="Rotate 90 degrees clockwise" disabled>
-                <svg class="ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M13.5 5.2A5.5 5.5 0 1 0 14.5 9M13.5 2.5v3h-3"/>
+                  <rect x="2.5" y="7.5" width="8" height="8" rx="1.3"/>
+                  <path d="M15.25 11.25V7a3.75 3.75 0 0 0-3.75-3.75H7.25"/>
+                  <path d="M9.6 1.1L7.1 3.25l2.5 2.15"/>
                 </svg>
               </button>
               <button type="button" class="tbtn" id="btnPickBase" aria-pressed="false" title="Click the blank orange film border if colours look off" disabled>
@@ -305,7 +302,7 @@
                     Works with camera RAW, TIFF, JPEG, PNG, and WebP. Files open directly in your browser, never uploaded.
                   </p>
                   <div class="empty-actions">
-                    <button type="button" class="btn-amber" id="btnEmptyOpen">Choose Scans…</button>
+                    <button type="button" class="btn-amber" id="btnEmptyOpen">Add Scans…</button>
                     <button type="button" class="btn-dark-ghost" id="btnEmptySample">Try Sample Negative</button>
                   </div>
                 </div>

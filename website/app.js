@@ -740,10 +740,7 @@
   dom.btnUndo.addEventListener("click", () => S.performUndoRedo(false));
   dom.btnRedo.addEventListener("click", () => S.performUndoRedo(true));
   dom.btnFlipH.addEventListener("click", flipActiveFrameHorizontal);
-  if (dom.btnRotateCCW) {
-    dom.btnRotateCCW.addEventListener("click", () => rotateActiveFrame(-1));
-  }
-  dom.btnRotate.addEventListener("click", () => rotateActiveFrame(1));
+  dom.btnRotate.addEventListener("click", (e) => rotateActiveFrame(e.altKey ? 1 : -1));
 
   dom.btnResetBase.addEventListener("click", () => {
     const frame = S.getActiveFrame();

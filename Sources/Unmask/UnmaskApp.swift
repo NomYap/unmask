@@ -1208,7 +1208,7 @@ public struct UnmaskApp: App {
             }
 
             CommandGroup(replacing: .newItem) {
-                Button("Import Negative Scans…") {
+                Button("Add Scans…") {
                     viewModel.openImportPanel()
                 }
                 .keyboardShortcut("o", modifiers: [.command])

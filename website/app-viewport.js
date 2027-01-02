@@ -318,7 +318,7 @@
     const dom = S.dom;
     const dis = !enabled || state.isBusy;
     for (const btn of [
-      dom.btnBeforeAfter, dom.btnFlipH, dom.btnRotateCCW, dom.btnRotate,
+      dom.btnBeforeAfter, dom.btnFlipH, dom.btnRotate,
       dom.btnCrop, dom.btnPickBase, dom.btnZoom, dom.btnReset, dom.exportBtn,
     ]) {
       if (btn) btn.disabled = dis;
@@ -633,25 +633,14 @@
 
     const deg = (((recipe.rotationQuarterTurns % 4) + 4) % 4) * 90;
     const isRotated = loaded && deg !== 0;
-    if (dom.btnRotateCCW) {
-      dom.btnRotateCCW.classList.toggle("btn-active", isRotated);
-      dom.btnRotateCCW.setAttribute("aria-pressed", String(isRotated));
-      dom.btnRotateCCW.title = deg
-        ? `Rotate left 90° · now ${deg}° (⌘[ / Ctrl+[)`
-        : "Rotate left 90° (⌘[ / Ctrl+[)";
-      dom.btnRotateCCW.setAttribute(
-        "aria-label",
-        deg ? `Rotate 90 degrees counter-clockwise (currently ${deg} degrees)` : "Rotate 90 degrees counter-clockwise"
-      );
-    }
     dom.btnRotate.classList.toggle("btn-active", isRotated);
     dom.btnRotate.setAttribute("aria-pressed", String(isRotated));
     dom.btnRotate.title = deg
-      ? `Rotate right 90° · now ${deg}° (⌘] / Ctrl+])`
-      : "Rotate right 90° (⌘] / Ctrl+])";
+      ? `Rotate 90° left · now ${deg}° (⌥-click / Alt-click for right · ⌘[ / ⌘])`
+      : "Rotate 90° left (⌥-click / Alt-click for right · ⌘[ / ⌘])";
     dom.btnRotate.setAttribute(
       "aria-label",
-      deg ? `Rotate 90 degrees clockwise (currently ${deg} degrees)` : "Rotate 90 degrees clockwise"
+      deg ? `Rotate 90 degrees left (currently ${deg} degrees)` : "Rotate 90 degrees left"
     );
 
     const hasCrop = loaded && !!S.normalizeCropRect(recipe.crop);

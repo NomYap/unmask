@@ -8,8 +8,8 @@ extension FilmRollViewModel {
 
     public func openImportPanel() {
         let panel = NSOpenPanel()
-        panel.title = "Import Film Negative Scans (RAW, DNG, TIFF, PNG, JPEG, WebP, HEIC)"
-        panel.prompt = "Import"
+        panel.title = "Add Film Negative Scans (RAW, DNG, TIFF, PNG, JPEG, WebP, HEIC)"
+        panel.prompt = "Add Scans"
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
         panel.canChooseFiles = true

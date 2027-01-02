@@ -237,7 +237,6 @@
       btnTrySample: $("btnTrySample"),
       btnBeforeAfter: $("btnBeforeAfter"),
       btnFlipH: $("btnFlipH"),
-      btnRotateCCW: $("btnRotateCCW"),
       btnRotate: $("btnRotate"),
       btnCrop: $("btnCrop"),
       cropAngleBadge: $("cropAngleBadge"),

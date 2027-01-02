@@ -112,14 +112,14 @@ xattr -cr /Applications/Unmask.app
 
 | Action | Browser Studio (`unmaskfilm.com`) | macOS App (`Unmask.app`) |
 |---|---|---|
-| Open / Import Scans | **Open Scans** button or drag & drop | `⌘O` or drag & drop |
+| Add Scans | **+ Add Scans** button or drag & drop | `⌘O` or drag & drop |
 | Previous / Next Frame | `←` / `→` (`⇧` extends selection) | `←` / `→` (`⇧` extends selection) |
 | Multi-select / Select All | `⌘`/`Ctrl`-click, `⇧`-click / `⌥⌘A` (`Ctrl+Alt+A`) | `⌘`-click, `⇧`-click / `⌥⌘A` |
 | Before / After · Toggle Conversion | `\` or **Before / After** button | `\` / `⌘\` (compare) · `⌘I` (toggle) |
 | Focus Loupe / Zoom | `Z` (`Fit / 100% / 200%`), `0` (Fit), double-click | `⌘+` / `⌘-` / `⌘0` |
 | Crop & Straighten Frame | `C` (`Enter` applies, `Esc` cancels) | `C` (`Enter` applies, `Esc` cancels) |
 | Flip Horizontal | `H` | `H` |
-| Rotate Left / Right (90°) | `⌘[` / `⌘]` (`Ctrl+[` / `Ctrl+]`) | `⌘[` / `⌘]` |
+| Rotate Left / Right (90°) | `⌘[` / `⌘]` (`Ctrl+[` / `Ctrl+]`, or `Alt`-click Rotate) | `⌘[` / `⌘]` (or `⌥`-click Rotate) |
 | Pick Neutral White Balance | `W` (`Esc` cancels) | `W` (`Esc` cancels) |
 | Pick Film Base | Toolbar button (`Esc` cancels) | `⇧⌘B` (`Esc` cancels) |
 | Fullscreen Darkroom | `F` (`Esc` exits) | `⌃⌘F` |

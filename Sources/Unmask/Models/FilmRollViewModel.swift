@@ -152,7 +152,7 @@ public final class FilmRollViewModel: ObservableObject {
     /// Single shared instance (the app has exactly one window; the AppDelegate forwards Finder "Open With" files here).
     public static let shared = FilmRollViewModel()
 
-    public static let defaultStatusMessage = "Drop or Import Film Negative Scans (RAW, NEF, CR3, ARW, DNG, TIFF, JPEG)"
+    public static let defaultStatusMessage = "Drop or Add Film Negative Scans (RAW, NEF, CR3, ARW, DNG, TIFF, JPEG, WebP)"
     nonisolated public static let defaultFilenameTemplate = "{name}_Unmask"
 
     struct SizeSample {

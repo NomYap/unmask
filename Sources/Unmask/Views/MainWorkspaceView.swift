@@ -61,10 +61,13 @@ public struct MainWorkspaceView: View {
             Divider().frame(height: 18)
 
             Button(action: { viewModel.openImportPanel() }) {
-                Label("Import…", systemImage: "folder.badge.plus")
+                HStack(spacing: 5) {
+                    Image(systemName: "plus")
+                    Text("Add Scans")
+                }
             }
             .buttonStyle(DarkroomButtonStyle(role: .amberProminent))
-            .help("Import RAW/TIFF/JPEG negatives or a whole folder (⌘O) or drag them onto the window")
+            .help("Add RAW/TIFF/JPEG/WebP negatives or a whole folder (⌘O), or drag them onto the window")
 
             HStack(spacing: 3) {
                 Button(action: { viewModel.undo(allowTextFieldUndo: false) }) {
@@ -141,17 +144,15 @@ public struct MainWorkspaceView: View {
                     .buttonStyle(DarkroomButtonStyle(role: .neutral, iconOnly: true))
                     .help("Flip horizontal (H)")
 
-                    Button(action: { viewModel.rotateSelected(clockwise: false) }) {
+                    Button(action: {
+                        let clockwise = NSEvent.modifierFlags.contains(.option)
+                            || (NSApp?.currentEvent?.modifierFlags.contains(.option) == true)
+                        viewModel.rotateSelected(clockwise: clockwise)
+                    }) {
                         Image(systemName: "rotate.left")
                     }
                     .buttonStyle(DarkroomButtonStyle(role: .neutral, iconOnly: true))
-                    .help("Rotate left 90° (⌘[)")
-
-                    Button(action: { viewModel.rotateSelected(clockwise: true) }) {
-                        Image(systemName: "rotate.right")
-                    }
-                    .buttonStyle(DarkroomButtonStyle(role: .neutral, iconOnly: true))
-                    .help("Rotate right 90° (⌘])")
+                    .help("Rotate 90° left (⌥-click for right · ⌘[ / ⌘])")
                 }
                 .disabled(!hasItems)
 
@@ -357,14 +358,17 @@ public struct MainWorkspaceView: View {
                     .foregroundColor(DarkroomTheme.amber.opacity(0.9))
                 Text("Drop a roll of film negatives here")
                     .font(.system(size: 17, weight: .semibold))
-                Text("Camera RAW (NEF, CR3, ARW, DNG…), TIFF, JPEG or PNG. Files or whole folders.\nEvery frame is converted automatically.")
+                Text("Camera RAW (NEF, CR3, ARW, DNG…), TIFF, JPEG, PNG or WebP. Files or whole folders.\nEvery frame is converted automatically.")
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
                 Button(action: { viewModel.openImportPanel() }) {
-                    Label("Import Negatives…", systemImage: "folder.badge.plus")
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
+                    HStack(spacing: 5) {
+                        Image(systemName: "plus")
+                        Text("Add Scans…")
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
                 }
                 .buttonStyle(DarkroomButtonStyle(role: .amberProminent))
                 Text("← → move between frames · ⌘/⇧-click to multi-select · \\ before/after · ⌘Z undo")
