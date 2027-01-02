@@ -20,6 +20,7 @@ const SHELL_URLS = [
   `/app-viewport.js?v=${APP_VERSION}`,
   `/app-export.js?v=${APP_VERSION}`,
   `/app.js?v=${APP_VERSION}`,
+  `/404.js?v=${APP_VERSION}`,
   "/manifest.webmanifest",
   `/assets/favicon.svg?v=${APP_VERSION}`,
   `/assets/favicon.png?v=${APP_VERSION}`,
@@ -103,6 +104,38 @@ async function cacheFirstExact(req, cacheName) {
   }
 }
 
+async function warmCacheUrls(cacheName, urls) {
+  const cache = await caches.open(cacheName);
+  for (const url of urls) {
+    const existing = await cache.match(url, { ignoreSearch: false });
+    if (existing) continue;
+    try {
+      const res = await fetch(new Request(url, { cache: "no-cache" }));
+      if (res && res.ok && !res.redirected) {
+        await cache.put(url, res);
+      }
+    } catch {
+      /* quiet best-effort background warm-up */
+    }
+  }
+}
+
+self.addEventListener("message", (event) => {
+  const data = event && event.data;
+  if (!data || data.type !== "WARM_OFFLINE") return;
+  const work = Promise.all([
+    warmCacheUrls(SHELL_CACHE, [`/assets/sample-barbican.jpg?v=${APP_VERSION}`]),
+    warmCacheUrls(WASM_CACHE, ["/raw-worker.js", "/wasm/libraw.mjs", "/wasm/libraw.wasm"]),
+  ]).then(() => {
+    if (event.ports && event.ports[0]) {
+      try { event.ports[0].postMessage({ ok: true }); } catch { /* ignore */ }
+    }
+  });
+  if (typeof event.waitUntil === "function") {
+    event.waitUntil(work);
+  }
+});
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
@@ -136,7 +169,11 @@ self.addEventListener("fetch", (event) => {
   const isImmutableFont = url.pathname.startsWith("/assets/fonts/");
   const isVersionedShell =
     url.search === `?v=${APP_VERSION}` &&
-    (url.pathname.endsWith(".css") || url.pathname.endsWith(".js"));
+    (url.pathname.endsWith(".css") ||
+      url.pathname.endsWith(".js") ||
+      url.pathname.endsWith(".svg") ||
+      url.pathname.endsWith(".png") ||
+      url.pathname.endsWith(".jpg"));
 
   if (isImmutableFont || isVersionedShell) {
     event.respondWith(cacheFirstExact(req, SHELL_CACHE));

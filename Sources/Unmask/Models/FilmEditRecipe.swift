@@ -41,7 +41,7 @@ public enum ConversionModel: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-public struct ChannelDensityStats: Codable, Equatable {
+public struct ChannelDensityStats: Codable, Equatable, Sendable {
     /// Film base (rebate) linear sRGB estimate. Used by the eyedropper/legacy paths and the UI swatch.
     public var baseR: Float = 1.000
     public var baseG: Float = 0.913
@@ -83,7 +83,7 @@ public struct ChannelDensityStats: Codable, Equatable {
 
 /// Roll-level analysis shared by all frames of a roll.
 /// Colour balance is shared across the roll; each frame keeps its own exposure normalisation.
-public struct RollAnalysis: Codable, Equatable {
+public struct RollAnalysis: Codable, Equatable, Sendable {
     /// Exposure-invariant log colour balance of the roll: e_R·ln(mR) - e_G·ln(mG) and e_B·ln(mB) - e_G·ln(mG)
     /// (robust median over frames, using default Rec.2020 power-law exponents 2.04/1.50/1.29).
     public var logBalanceR: Float = 0

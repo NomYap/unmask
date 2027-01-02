@@ -310,17 +310,21 @@ public final class MetalFilmProcessor {
 
     /// Thread-safe: re-decodes file-backed items at target export resolution (with EXIF orientation; direct linear floats for RAW)
     /// and writes JPEG, lossless 8-bit sRGB PNG, or clean 3-channel 16-bit RGB TIFF with embedded sRGB ICC profile.
+    /// Writes atomically via a temporary sibling file so failed or interrupted exports never leave partial files on disk.
+    /// When `item.statsDirty` is true, refines `ChannelDensityStats` on the freshly decoded full-res pixels and returns them.
     /// Safe to pass snapshots with empty `fullPixelsRGBA` when `item.sourceURL != nil` (never touches `fullPixelsRGBA` for file-backed items).
     /// `extraProperties` (optional) is deep-merged into TIFF/EXIF/IPTC property dictionaries before writing.
+    @discardableResult
     public func exportProcessedImage(
         item: FilmItem,
         activeStats: ChannelDensityStats,
+        rollAnalysis: RollAnalysis? = nil,
         destinationURL: URL,
         format: ExportFormat,
         jpegQuality: Double = 0.98,
         scaleFactor: Double = 1.0,
         extraProperties: [CFString: Any]? = nil
-    ) throws {
+    ) throws -> ChannelDensityStats? {
         try autoreleasepool {
             var exportWidth = 0
             var exportHeight = 0
@@ -361,9 +365,39 @@ public final class MetalFilmProcessor {
             // Export always writes a converted positive so negative preview state never leaks to disk
             var exportRecipe = item.recipe
             exportRecipe.isConverted = true
+
+            var effectiveStats = activeStats
+            var refinedFrameStats: ChannelDensityStats? = nil
+            if item.statsDirty {
+                let customBase: SIMD3<Float>? = exportRecipe.hasCustomFilmBase
+                    ? SIMD3<Float>(exportRecipe.customFilmBaseR, exportRecipe.customFilmBaseG, exportRecipe.customFilmBaseB)
+                    : nil
+                var refined = RollAnalyzer.analyzeFrame(
+                    width: exportWidth,
+                    height: exportHeight,
+                    pixelsSRGBA: exportPixels,
+                    customBase: customBase,
+                    linearInput: inputIsLinear || exportRecipe.linearInput
+                )
+                let baseStats = item.frameStats
+                refined.hasFittedReference = baseStats.hasFittedReference
+                refined.fittedExpR = baseStats.fittedExpR
+                refined.fittedExpG = baseStats.fittedExpG
+                refined.fittedExpB = baseStats.fittedExpB
+                refined.fittedLevelR = baseStats.fittedLevelR
+                refined.fittedLevelG = baseStats.fittedLevelG
+                refined.fittedLevelB = baseStats.fittedLevelB
+                refinedFrameStats = refined
+                if let roll = rollAnalysis, roll.frameCount >= 2, !exportRecipe.hasCustomFilmBase {
+                    effectiveStats = RollAnalyzer.applyRoll(roll, to: refined)
+                } else {
+                    effectiveStats = refined
+                }
+            }
+
             let uniforms = buildUniforms(
                 recipe: exportRecipe,
-                stats: activeStats,
+                stats: effectiveStats,
                 inputIsLinear: inputIsLinear,
                 autoPreviewSharp: 0.0
             )
@@ -389,11 +423,6 @@ public final class MetalFilmProcessor {
                 cgImageToWrite = rgb8
             } else {
                 cgImageToWrite = renderedCG
-            }
-
-            let utType: CFString = format.utType.identifier as CFString
-            guard let dest = CGImageDestinationCreateWithURL(destinationURL as CFURL, utType, 1, nil) else {
-                throw NSError(domain: "UnmaskExport", code: -2, userInfo: [NSLocalizedDescriptionKey: "Could not create image destination at \(destinationURL.path)"])
             }
 
             var tiffDict: [CFString: Any] = [
@@ -429,10 +458,39 @@ public final class MetalFilmProcessor {
                 properties[kCGImagePropertyDepth] = 8
             }
 
-            CGImageDestinationAddImage(dest, cgImageToWrite, properties as CFDictionary)
-            if !CGImageDestinationFinalize(dest) {
-                throw NSError(domain: "UnmaskExport", code: -3, userInfo: [NSLocalizedDescriptionKey: "Failed to finalize image file export"])
+            // Write to a hidden sibling temporary file first, then atomically rename into place
+            let fm = FileManager.default
+            let parentDir = destinationURL.deletingLastPathComponent()
+            let stem = destinationURL.deletingPathExtension().lastPathComponent
+            let ext = destinationURL.pathExtension
+            let tempName = ".\(stem.isEmpty ? "export" : stem).unmask-tmp-\(UUID().uuidString)"
+                + (ext.isEmpty ? "" : ".\(ext)")
+            let tempURL = parentDir.appendingPathComponent(tempName, isDirectory: false)
+            defer {
+                try? fm.removeItem(at: tempURL)
             }
+
+            let utType: CFString = format.utType.identifier as CFString
+            try autoreleasepool {
+                guard let dest = CGImageDestinationCreateWithURL(tempURL as CFURL, utType, 1, nil) else {
+                    throw NSError(domain: "UnmaskExport", code: -2, userInfo: [NSLocalizedDescriptionKey: "Could not create image destination at \(destinationURL.path)"])
+                }
+                CGImageDestinationAddImage(dest, cgImageToWrite, properties as CFDictionary)
+                if !CGImageDestinationFinalize(dest) {
+                    throw NSError(domain: "UnmaskExport", code: -3, userInfo: [NSLocalizedDescriptionKey: "Failed to finalize image file export"])
+                }
+            }
+
+            let renamed: Bool = tempURL.withUnsafeFileSystemRepresentation { srcPtr in
+                destinationURL.withUnsafeFileSystemRepresentation { dstPtr in
+                    guard let s = srcPtr, let d = dstPtr else { return false }
+                    return Darwin.rename(s, d) == 0
+                }
+            }
+            if !renamed {
+                _ = try fm.replaceItemAt(destinationURL, withItemAt: tempURL)
+            }
+            return refinedFrameStats
         }
     }
 
@@ -446,7 +504,7 @@ public final class MetalFilmProcessor {
         scaleFactor: Double = 1.0,
         extraProperties: [CFString: Any]? = nil
     ) throws {
-        try exportProcessedImage(
+        _ = try exportProcessedImage(
             item: item,
             activeStats: activeStats,
             destinationURL: destinationURL,

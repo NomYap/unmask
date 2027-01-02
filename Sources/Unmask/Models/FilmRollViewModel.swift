@@ -36,6 +36,7 @@ struct EditSnapshot {
     let id: UUID
     let recipe: FilmEditRecipe
     let stats: ChannelDensityStats
+    let statsDirty: Bool
 }
 
 /// One entry in File → Open Recent and the empty-state Recent Rolls list.
@@ -152,7 +153,7 @@ public final class FilmRollViewModel: ObservableObject {
     public static let shared = FilmRollViewModel()
 
     public static let defaultStatusMessage = "Drop or Import Film Negative Scans (RAW, NEF, CR3, ARW, DNG, TIFF, JPEG)"
-    public static let defaultFilenameTemplate = "{name}_Unmask"
+    nonisolated public static let defaultFilenameTemplate = "{name}_Unmask"
 
     struct SizeSample {
         let bytes: Double

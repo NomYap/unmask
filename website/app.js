@@ -426,6 +426,19 @@
   async function loadSampleNegative() {
     if (state.isBusy) return;
     S.hideNotice();
+    const existingSample = state.frames.find((f) => f.isSample);
+    if (existingSample) {
+      selectFrame(existingSample.id);
+      if (S.dom.studioShell && typeof S.dom.studioShell.scrollIntoView === "function") {
+        const sr = S.dom.studioShell.getBoundingClientRect();
+        if (sr.bottom > window.innerHeight || sr.top < 56) {
+          const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          S.dom.studioShell.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
+        }
+      }
+      S.announce("Focused sample negative.");
+      return;
+    }
     S.dom.statusPill.textContent = "Loading sample negative…";
     try {
       let decoded;
@@ -1119,7 +1132,20 @@
       window.location.hostname === "127.0.0.1")
   ) {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => {});
+      navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).then(() => {
+        if (navigator.connection && navigator.connection.saveData) return;
+        return navigator.serviceWorker.ready.then((reg) => {
+          const scheduleIdle = typeof window.requestIdleCallback === "function"
+            ? (fn) => window.requestIdleCallback(fn, { timeout: 2500 })
+            : (fn) => setTimeout(fn, 1500);
+          scheduleIdle(() => {
+            const sw = (reg && reg.active) || navigator.serviceWorker.controller;
+            if (sw) {
+              try { sw.postMessage({ type: "WARM_OFFLINE" }); } catch { /* ignore */ }
+            }
+          });
+        });
+      }).catch(() => {});
     });
   }
 

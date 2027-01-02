@@ -1,0 +1,50 @@
+name: Bug or Tricky Scan Report
+description: Something broke, failed to open, or converted with off colours? Tell us what happened.
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where did this happen?
+      options:
+        - Browser Studio (unmaskfilm.com)
+        - Native Mac App (Unmask.app)
+        - Both
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: OS & Browser / Mac chip
+      placeholder: "e.g. Windows 11 + Firefox 136, or macOS 15.2 on M2 Air"
+    validations:
+      required: true
+
+  - type: input
+    id: scan_format
+    attributes:
+      label: Scan format & camera/scanner
+      placeholder: "e.g. Nikon Zf Lossless NEF, VueScan 16-bit TIFF, SilverFast DNG, JPEG"
+    validations:
+      required: true
+
+  - type: input
+    id: film_stock
+    attributes:
+      label: Film stock (optional)
+      placeholder: "e.g. Kodak Gold 200, Ilford HP5, CineStill 800T"
+    validations:
+      required: false
+
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened?
+      description: Share the steps to reproduce and what you expected vs what happened. Screenshots or a link to a sample RAW/TIFF file are very helpful if you are willing to share one.
+      placeholder: |
+        1. Opened...
+        2. Adjusted / clicked...
+        3. Expected..., but saw...
+    validations:
+      required: true

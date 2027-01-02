@@ -74,6 +74,8 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
                 <string>public.jpeg</string>
                 <string>public.png</string>
                 <string>public.heic</string>
+                <string>public.heif</string>
+                <string>org.webmproject.webp</string>
                 <string>public.folder</string>
             </array>
         </dict>

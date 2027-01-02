@@ -13,7 +13,7 @@ public enum RAWDecoder {
     ]
 
     public static let supportedAllExtensions: Set<String> = supportedRAWExtensions.union([
-        "tif", "tiff", "png", "jpg", "jpeg", "heic"
+        "tif", "tiff", "png", "jpg", "jpeg", "heic", "heif", "webp"
     ])
 
     /// Guardrails against malformed TIFF/image dimension bombs (32768px max edge, 120 MP max area).
@@ -419,7 +419,7 @@ public enum RAWDecoder {
             let ciH = max(1, Int(round(extent.height)))
 
             // Direct render without secondary CGContext resample when native or already within maxDimension
-            if maxDimension == nil || Double(max(ciW, ciH)) <= (maxDimension! * 1.08) {
+            if maxDimension.map({ Double(max(ciW, ciH)) <= $0 * 1.08 }) ?? true {
                 var linearFloats = Array<Float>(repeating: 0.0, count: ciW * ciH * 4)
                 let rowBytes = ciW * 4 * MemoryLayout<Float>.size
                 rawCIContext.render(

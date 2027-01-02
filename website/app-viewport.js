@@ -562,13 +562,15 @@
     dom.btnBatchFolder.disabled = state.isBusy;
     dom.btnBatchZip.disabled = state.isBusy;
     dom.btnBatchZip.classList.toggle("btn-zip-compact", consts.supportsDirPicker);
+    const tipNoun = isSelSubset ? `${targets.length} selected frames` : `all ${targets.length} frames`;
     if (consts.supportsDirPicker) {
       dom.btnBatchFolder.textContent = `Save ${targetNoun} to Folder…`;
+      dom.btnBatchFolder.title = `Save ${tipNoun} to a folder (⇧⌘E / Ctrl+Shift+E)`;
       dom.btnBatchZip.textContent = ".ZIP";
-      dom.btnBatchZip.title = `Download ${targetNoun} as one .zip file`;
+      dom.btnBatchZip.title = `Download ${tipNoun} as one .zip file`;
     } else {
       dom.btnBatchZip.textContent = `Export ${targetNoun} as .ZIP`;
-      dom.btnBatchZip.title = `Download ${targetNoun} as one .zip file`;
+      dom.btnBatchZip.title = `Download ${tipNoun} as one .zip file (⇧⌘E / Ctrl+Shift+E)`;
     }
   }
 
@@ -582,7 +584,7 @@
       dom.studioShell.classList.toggle("has-frame", state.frames.length > 0);
     }
     if (dom.btnTrySample) {
-      dom.btnTrySample.hidden = state.frames.length === 0;
+      dom.btnTrySample.hidden = state.frames.length === 0 || state.frames.some((f) => !f.isSample);
     }
     if (dom.btnNoticeSample && state.frames.length > 0) {
       dom.btnNoticeSample.hidden = true;
@@ -964,8 +966,11 @@
     state.isCropping = true;
     state.cropAspect = "free";
     cropPresetBase = null;
-    state.cropDraft = S.cloneCrop(frame.recipe.crop) || { x: 0.035, y: 0.035, w: 0.93, h: 0.93 };
-    state.straightenDraft = Number.isFinite(frame.recipe.straightenDegrees) ? frame.recipe.straightenDegrees : 0;
+    const savedTilt = Number.isFinite(frame.recipe.straightenDegrees) ? frame.recipe.straightenDegrees : 0;
+    state.cropDraft = S.cloneCrop(frame.recipe.crop) || (
+      Math.abs(savedTilt) >= 0.05 ? { x: 0, y: 0, w: 1, h: 1 } : { x: 0.035, y: 0.035, w: 0.93, h: 0.93 }
+    );
+    state.straightenDraft = savedTilt;
     state.isAdjustingStraighten = false;
     updateCropAspectButtons();
     syncControlsFromRecipe();

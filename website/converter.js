@@ -2637,35 +2637,42 @@
     ]);
     const typeSizes = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4 };
 
+    const firstVal = (arr, def) =>
+      (Array.isArray(arr) && arr.length > 0 && Number.isFinite(arr[0]) ? arr[0] : def);
+
     function readValues(type, count, valOff) {
+      if (!(count >= 1 && count <= 131072)) return [];
       const sz = typeSizes[type] || 1;
       const total = sz * count;
-      if (total < 0) return [];
+      if (!(total > 0)) return [];
       const base = total <= 4 ? valOff : dv.getUint32(valOff, little);
       if (base < 0 || base + total > dv.byteLength) return [];
       const arr = [];
       for (let i = 0; i < count; i++) {
         const p = base + i * sz;
         if (p + sz > dv.byteLength) break;
-        if (type === 1 || type === 2 || type === 7) arr.push(dv.getUint8(p));
-        else if (type === 6) arr.push(dv.getInt8(p));
-        else if (type === 3) arr.push(dv.getUint16(p, little));
-        else if (type === 8) arr.push(dv.getInt16(p, little));
-        else if (type === 4 || type === 13) arr.push(dv.getUint32(p, little));
-        else if (type === 9) arr.push(dv.getInt32(p, little));
-        else if (type === 5) arr.push(dv.getUint32(p, little) / (dv.getUint32(p + 4, little) || 1));
-        else if (type === 10) arr.push(dv.getInt32(p, little) / (dv.getInt32(p + 4, little) || 1));
-        else if (type === 11) arr.push(dv.getFloat32(p, little));
-        else if (type === 12) arr.push(dv.getFloat64(p, little));
-        else arr.push(dv.getUint8(p));
+        const v =
+          (type === 1 || type === 2 || type === 7) ? dv.getUint8(p) :
+          (type === 6) ? dv.getInt8(p) :
+          (type === 3) ? dv.getUint16(p, little) :
+          (type === 8) ? dv.getInt16(p, little) :
+          (type === 4 || type === 13) ? dv.getUint32(p, little) :
+          (type === 9) ? dv.getInt32(p, little) :
+          (type === 5) ? (dv.getUint32(p, little) / (dv.getUint32(p + 4, little) || 1)) :
+          (type === 10) ? (dv.getInt32(p, little) / (dv.getUint32(p + 4, little) || 1)) :
+          (type === 11) ? dv.getFloat32(p, little) :
+          (type === 12) ? dv.getFloat64(p, little) :
+          dv.getUint8(p);
+        arr.push(Number.isFinite(v) ? v : 0);
       }
       return arr;
     }
 
     function readRawBytes(type, count, valOff) {
+      if (!(count >= 1 && count <= 16777216)) return null;
       const sz = typeSizes[type] || 1;
       const total = sz * count;
-      if (total <= 0) return null;
+      if (!(total > 0 && total <= 16777216)) return null;
       const base = total <= 4 ? valOff : dv.getUint32(valOff, little);
       if (base < 0 || base + total > dv.byteLength) return null;
       return u8.subarray(base, base + total);
@@ -2724,14 +2731,15 @@
       // compressed DNGs do not silently decode an embedded IFD0 thumbnail.
       const sized = candidates
         .map((t) => {
-          const w = t[256] ? t[256][0] : 0;
-          const h = t[257] ? t[257][0] : 0;
-          const subType = t[254] ? t[254][0] : 0;
-          const photoVal = t[262] ? t[262][0] : 2;
-          const sppVal = t[277] ? t[277][0] : (t[258] ? t[258].length : 1);
+          const w = firstVal(t[256], 0);
+          const h = firstVal(t[257], 0);
+          const subType = firstVal(t[254], 0);
+          const photoVal = firstVal(t[262], 2);
+          const bpsLen = Array.isArray(t[258]) && t[258].length > 0 ? t[258].length : 1;
+          const sppVal = firstVal(t[277], bpsLen);
           return { t, w, h, area: w * h, subType, photoVal, sppVal };
         })
-        .filter((c) => c.w > 0 && c.h > 0);
+        .filter((c) => Number.isInteger(c.w) && c.w >= 1 && Number.isInteger(c.h) && c.h >= 1);
 
       if (sized.length === 0) {
         throw new Error(UNSUPPORTED_COMPRESSED_DNG_MSG);
@@ -2746,45 +2754,60 @@
       });
 
       const primary = sized[0];
-      if ((primary.photoVal !== 34892 && primary.photoVal !== 2) || primary.sppVal < 3) {
+      if ((primary.photoVal !== 34892 && primary.photoVal !== 2) || !(Number.isInteger(primary.sppVal) && primary.sppVal >= 3)) {
         throw new Error(UNSUPPORTED_COMPRESSED_DNG_MSG);
       }
       tags = primary.t;
     }
 
-    const width = tags[256] ? tags[256][0] : 0;
-    const height = tags[257] ? tags[257][0] : 0;
-    const bpsArr = tags[258] || [8];
-    const bps = bpsArr[0];
-    const compression = tags[259] ? tags[259][0] : 1;
-    const photo = tags[262] ? tags[262][0] : 2;
-    const stripOffsets = tags[273] || [];
-    const orientation = (tags[274] && tags[274][0]) || (ifd0Tags[274] && ifd0Tags[274][0]) || 1;
-    const spp = tags[277] ? tags[277][0] : bpsArr.length;
-    const rowsPerStrip = (tags[278] && tags[278][0] > 0) ? tags[278][0] : height;
-    const stripByteCounts = tags[279] || [];
-    const planar = tags[284] ? tags[284][0] : 1;
-    const predictor = tags[317] ? tags[317][0] : 1;
-    const tileWidth = tags[322] ? tags[322][0] : 0;
-    const tileLength = tags[323] ? tags[323][0] : 0;
-    const tileOffsets = tags[324] || [];
-    const tileByteCounts = tags[325] || [];
-    const sampleFormat = tags[339] ? tags[339][0] : 1; // 1 = uint, 3 = IEEE float
+    const coreTags = [256, 257, 258, 259, 262, 273, 277, 278, 279, 284, 317, 322, 323, 324, 325, 339];
+    for (let i = 0; i < coreTags.length; i++) {
+      const tv = tags[coreTags[i]];
+      if (tv !== undefined && (!Array.isArray(tv) || tv.length === 0)) {
+        return null;
+      }
+    }
+
+    const width = firstVal(tags[256], 0);
+    const height = firstVal(tags[257], 0);
+    const bpsArr = (Array.isArray(tags[258]) && tags[258].length > 0) ? tags[258] : [8];
+    const bps = firstVal(bpsArr, 8);
+    const compression = firstVal(tags[259], 1);
+    const photo = firstVal(tags[262], 2);
+    const stripOffsets = Array.isArray(tags[273]) ? tags[273] : [];
+    const orientation = firstVal(tags[274], firstVal(ifd0Tags[274], 1));
+    const spp = firstVal(tags[277], photo === 2 ? Math.max(bpsArr.length, 3) : bpsArr.length);
+    const rawRowsPerStrip = firstVal(tags[278], 0);
+    const rowsPerStrip = (Number.isInteger(rawRowsPerStrip) && rawRowsPerStrip >= 1) ? rawRowsPerStrip : height;
+    const stripByteCounts = Array.isArray(tags[279]) ? tags[279] : [];
+    const planar = firstVal(tags[284], 1);
+    const predictor = firstVal(tags[317], 1);
+    const tileWidth = firstVal(tags[322], 0);
+    const tileLength = firstVal(tags[323], 0);
+    const tileOffsets = Array.isArray(tags[324]) ? tags[324] : [];
+    const tileByteCounts = Array.isArray(tags[325]) ? tags[325] : [];
+    const sampleFormat = firstVal(tags[339], 1); // 1 = uint, 3 = IEEE float
     const iccBytes = tags[34675] || ifd0Tags[34675] || null;
 
-    const isTiled = tileOffsets.length > 0 && tileWidth > 0 && tileLength > 0;
+    const isTiled = tileOffsets.length > 0;
     const isLinearDNG = allowLinearDNG && (photo === 34892 || (photo === 2 && spp >= 3));
 
-    if (width < 1 || height < 1 || width > MAX_TIFF_DIM || height > MAX_TIFF_DIM) return null;
-    if (width * height > MAX_TIFF_PIXELS) return null;
+    if (!(Number.isInteger(width) && width >= 1 && width <= MAX_TIFF_DIM)) return null;
+    if (!(Number.isInteger(height) && height >= 1 && height <= MAX_TIFF_DIM)) return null;
+    if (!(width * height <= MAX_TIFF_PIXELS)) return null;
     if (!isTiled && stripOffsets.length === 0) {
       if (allowLinearDNG) throw new Error(UNSUPPORTED_COMPRESSED_DNG_MSG);
       return null;
     }
-    if (isTiled && (tileWidth > MAX_TIFF_DIM || tileLength > MAX_TIFF_DIM || tileWidth * tileLength > MAX_TIFF_PIXELS)) {
-      return null;
+    if (isTiled) {
+      if (!(Number.isInteger(tileWidth) && tileWidth >= 1 && tileWidth <= MAX_TIFF_DIM &&
+            Number.isInteger(tileLength) && tileLength >= 1 && tileLength <= MAX_TIFF_DIM &&
+            tileWidth * tileLength <= MAX_TIFF_PIXELS)) {
+        return null;
+      }
     }
-    if (spp < 1 || spp > 16) return null;
+    if (!(Number.isInteger(spp) && spp >= 1 && spp <= 16)) return null;
+    if (photo === 2 && spp < 3) return null;
     if (planar !== 1) {
       if (allowLinearDNG) throw new Error(UNSUPPORTED_COMPRESSED_DNG_MSG);
       return null;

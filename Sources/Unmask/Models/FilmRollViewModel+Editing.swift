@@ -69,14 +69,17 @@ extension FilmRollViewModel {
             holdingBeforePreview = false
         }
         body()
-        let conversionModelChanged = zip(beforeSnapshots, targets).contains {
+        let shouldRecomputeRoll = zip(beforeSnapshots, targets).contains {
             $0.0.recipe.conversionModel != $0.1.recipe.conversionModel
+                || $0.0.stats != $0.1.frameStats
+                || $0.0.recipe.hasCustomFilmBase != $0.1.recipe.hasCustomFilmBase
+                || $0.0.recipe.linearInput != $0.1.recipe.linearInput
         }
-        afterEdit(targets, conversionModelChanged: conversionModelChanged)
+        afterEdit(targets, shouldRecomputeRoll: shouldRecomputeRoll)
     }
 
     private func snapshot(of item: FilmItem) -> EditSnapshot {
-        EditSnapshot(id: item.id, recipe: item.recipe, stats: item.frameStats)
+        EditSnapshot(id: item.id, recipe: item.recipe, stats: item.frameStats, statsDirty: item.statsDirty)
     }
 
     private func registerUndo(_ before: [EditSnapshot], coalesceKey: String?) {
@@ -92,13 +95,13 @@ extension FilmRollViewModel {
         if !redoStack.isEmpty { redoStack.removeAll() }
     }
 
-    private func afterEdit(_ targets: [FilmItem], conversionModelChanged: Bool = false) {
+    private func afterEdit(_ targets: [FilmItem], shouldRecomputeRoll: Bool = false) {
         for item in targets { scheduleSidecarSave(item) }
         invalidateSizeSamples(for: targets.map(\.id))
         if isPickingNeutral && selectedItem?.recipe.conversionModel == .blackAndWhite {
             isPickingNeutral = false
         }
-        let refreshedAll = conversionModelChanged ? recomputeRollAnalysis(refreshUIOnChange: true) : false
+        let refreshedAll = shouldRecomputeRoll ? recomputeRollAnalysis(refreshUIOnChange: true) : false
         objectWillChange.send()
         if !refreshedAll {
             let primaryID = selectedItem?.id
@@ -187,6 +190,10 @@ extension FilmRollViewModel {
             guard let item = items.first(where: { $0.id == snap.id }) else { continue }
             item.recipe = snap.recipe
             item.frameStats = snap.stats
+            item.statsDirty = snap.statsDirty
+            if item.statsDirty && item.hasFullPixels {
+                recomputeStats(for: item, recomputeRoll: false)
+            }
         }
         recomputeRollAnalysis(refreshUIOnChange: true)
     }
@@ -261,8 +268,9 @@ extension FilmRollViewModel {
         zoomScale = 1.0
         isCropping = true
         cropAspect = .free
-        // Smart 3.5% default inset on uncropped frames so users can immediately trim film borders or press Enter
-        draftCrop = item.recipe.crop?.normalized() ?? CropRect(x: 0.035, y: 0.035, w: 0.93, h: 0.93)
+        // Smart 3.5% default inset on fresh uncropped/unstraightened frames; preserve full frame if already straightened
+        draftCrop = item.recipe.crop?.normalized()
+            ?? (abs(item.recipe.straightenDegrees) >= 0.05 ? .full : CropRect(x: 0.035, y: 0.035, w: 0.93, h: 0.93))
         draftStraighten = item.recipe.straightenDegrees
         isAdjustingStraighten = false
         cropDragStartRect = nil
@@ -619,7 +627,7 @@ extension FilmRollViewModel {
         }
         performEdit(on: [item]) {
             item.recipe.linearInput = enabled
-            recomputeStats(for: item)
+            recomputeStats(for: item, recomputeRoll: false)
         }
         statusBannerMessage = enabled
             ? "Linear input (γ 1.0) ON · untagged linear scanner TIFF decoding"
@@ -688,8 +696,9 @@ extension FilmRollViewModel {
     }
 
     /// Recomputes frame stats for the current film-base & linear-input choice, keeping any fitted reference.
-    /// Uses fullPixelsRGBA when resident so medians match RAWDecoder.loadFilmItem exactly.
-    private func recomputeStats(for item: FilmItem) {
+    /// Uses fullPixelsRGBA when resident so medians match RAWDecoder.loadFilmItem; marks `statsDirty` when evicted.
+    @discardableResult
+    func recomputeStats(for item: FilmItem, recomputeRoll: Bool = true) -> Bool {
         let r = item.recipe
         let useFull = item.hasFullPixels
         var stats = RollAnalyzer.analyzeFrame(
@@ -708,7 +717,11 @@ extension FilmRollViewModel {
         stats.fittedLevelG = old.fittedLevelG
         stats.fittedLevelB = old.fittedLevelB
         item.frameStats = stats
-        recomputeRollAnalysis(refreshUIOnChange: true)
+        item.statsDirty = !useFull
+        if recomputeRoll {
+            return recomputeRollAnalysis(refreshUIOnChange: true)
+        }
+        return false
     }
 
     /// Validates a sampled linear RGB value from `Pick Base`.
@@ -760,7 +773,7 @@ extension FilmRollViewModel {
             item.recipe.customFilmBaseR = sampled.x
             item.recipe.customFilmBaseG = sampled.y
             item.recipe.customFilmBaseB = sampled.z
-            recomputeStats(for: item)
+            recomputeStats(for: item, recomputeRoll: false)
         }
         isPickingFilmBase = false
         statusBannerMessage = String(format: "Sampled Film Base RGB: (%.3f, %.3f, %.3f) · Sync Roll to apply it to every frame", sampled.x, sampled.y, sampled.z)
@@ -837,7 +850,7 @@ extension FilmRollViewModel {
         guard let item = selectedItem else { return }
         performEdit(on: [item]) {
             item.recipe.hasCustomFilmBase = false
-            recomputeStats(for: item)
+            recomputeStats(for: item, recomputeRoll: false)
         }
         statusBannerMessage = "Reset Film Base to automatic estimate"
     }
@@ -880,6 +893,7 @@ extension FilmRollViewModel {
         let negW = item.analysisWidth
         let negH = item.analysisHeight
         let negPixels = item.analysisPixelsRGBA
+        let negLinearInput = item.recipe.linearInput
         let base = item.recipe.hasCustomFilmBase
             ? SIMD3<Float>(item.recipe.customFilmBaseR, item.recipe.customFilmBaseG, item.recipe.customFilmBaseB)
             : SIMD3<Float>(item.frameStats.baseR, item.frameStats.baseG, item.frameStats.baseB)
@@ -896,7 +910,8 @@ extension FilmRollViewModel {
                         refWidth: ref.analysisWidth,
                         refHeight: ref.analysisHeight,
                         refPixelsSRGBA: ref.analysisPixelsRGBA,
-                        base: base
+                        base: base,
+                        linearInput: negLinearInput
                     )
                     return (f.exponents, f.levels)
                 }
@@ -966,7 +981,9 @@ extension FilmRollViewModel {
             r.linearInput = src.linearInput
         }
         item.recipe = r
-        if baseChanged || linearChanged { recomputeStats(for: item) }
+        if baseChanged || linearChanged {
+            recomputeStats(for: item, recomputeRoll: false)
+        }
     }
 
     public func copySettings() {

@@ -8,12 +8,12 @@ extension FilmRollViewModel {
 
     public func openImportPanel() {
         let panel = NSOpenPanel()
-        panel.title = "Import Film Negative Scans (RAW, DNG, TIFF, PNG, JPEG)"
+        panel.title = "Import Film Negative Scans (RAW, DNG, TIFF, PNG, JPEG, WebP, HEIC)"
         panel.prompt = "Import"
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
-        panel.allowedContentTypes = [.rawImage, .tiff, .png, .jpeg, .heic, .image, .folder]
+        panel.allowedContentTypes = [.rawImage, .tiff, .png, .jpeg, .heic, .heif, .webP, .image, .folder]
 
         if panel.runModal() == .OK {
             importURLs(panel.urls)
@@ -486,8 +486,15 @@ extension FilmRollViewModel {
             guard let live = self.items.first(where: { $0.id == id }) else { return }
             if let pixels, live.restoreFullPixels(pixels, width: w, height: h) {
                 if !self.residentOrder.contains(id) { self.touchResident(id) }
+                let wasDirty = live.statsDirty
+                let rollRefreshed = wasDirty ? self.recomputeStats(for: live, recomputeRoll: true) : false
+                if wasDirty && !rollRefreshed {
+                    self.refreshThumbnails([live])
+                }
                 self.enforceMemoryBudget()
-                if self.selectedItem?.id == id { self.triggerPreviewRender() }
+                if !rollRefreshed && self.selectedItem?.id == id {
+                    self.triggerPreviewRender()
+                }
             } else {
                 self.failedReloadIDs.insert(id)
                 if self.selectedItem?.id == id {

@@ -683,7 +683,7 @@ kbd {
 .crop-angle-badge {
   font-family: var(--mono);
   font-size: 0.7rem;
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
@@ -781,7 +781,7 @@ kbd {
   border-color: var(--border-strong);
   box-shadow: var(--hw-top-highlight);
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 /* Fullscreen button icon swap */
@@ -920,7 +920,7 @@ body.studio-fullscreen-lock {
   background: var(--accent-fill);
   border-color: var(--accent-fill);
   color: var(--accent-on-fill);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .crop-straighten-group {
@@ -960,7 +960,7 @@ body.studio-fullscreen-lock {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent-hover);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 /* Adaptive Roll Controls Bar (hidden when <2 frames) */
@@ -1138,6 +1138,8 @@ body.studio-fullscreen-lock {
 
 .raw-notice-body {
   flex: 1 1 320px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   line-height: 1.5;
 }
 
@@ -1179,6 +1181,7 @@ body.studio-fullscreen-lock {
 .stage-col {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   background: var(--darkroom);
   border-right: 1px solid var(--border);
   position: relative;
@@ -1813,6 +1816,11 @@ body.studio-fullscreen-lock {
   min-width: 0;
 }
 
+.stage-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .state-badge {
   display: inline-flex;
   align-items: center;
@@ -1874,6 +1882,7 @@ body.studio-fullscreen-lock {
 .inspector-col {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   gap: 9px;
   padding: 10px;
   background: var(--bg);
@@ -2985,7 +2994,7 @@ input[type="range"].slider-tint::-moz-range-track {
 
 @media (max-width: 960px) {
   .studio-body {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .stage-col {

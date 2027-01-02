@@ -166,17 +166,63 @@ extension FilmRollViewModel {
         return cleaned.isEmpty ? "Unmask_Export" : cleaned
     }
 
+    /// Single-pass, case-insensitive expansion of `{name}`, `{n}`, `{stock}`, and `{date}` tokens.
+    nonisolated public static func expandFilenameTemplate(
+        _ rawTemplate: String,
+        title: String,
+        frameNumber: Int,
+        stock rawStock: String,
+        dateString: String
+    ) -> String {
+        let trimmed = rawTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effective = trimmed.isEmpty ? defaultFilenameTemplate : trimmed
+        let stock = rawStock.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stockValue = stock.isEmpty ? "Film" : stock
+        let numValue = String(format: "%02d", max(1, frameNumber))
+
+        var out = ""
+        var idx = effective.startIndex
+        while idx < effective.endIndex {
+            if effective[idx] == "{",
+               let close = effective[idx...].firstIndex(of: "}") {
+                let token = effective[effective.index(after: idx)..<close].lowercased()
+                switch token {
+                case "name":
+                    out += title
+                    idx = effective.index(after: close)
+                    continue
+                case "n":
+                    out += numValue
+                    idx = effective.index(after: close)
+                    continue
+                case "stock":
+                    out += stockValue
+                    idx = effective.index(after: close)
+                    continue
+                case "date":
+                    out += dateString
+                    idx = effective.index(after: close)
+                    continue
+                default:
+                    break
+                }
+            }
+            out.append(effective[idx])
+            idx = effective.index(after: idx)
+        }
+        let fallback = title.isEmpty ? "Frame_\(max(1, frameNumber))" : title
+        return sanitizeFilenameComponent(out, fallback: fallback)
+    }
+
     /// Expands the filename template for one frame (without extension).
     public func exportBaseName(for item: FilmItem) -> String {
-        let template = exportFilenameTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effective = template.isEmpty ? Self.defaultFilenameTemplate : template
-        let stock = metaFilmStock.trimmingCharacters(in: .whitespacesAndNewlines)
-        let expanded = effective
-            .replacingOccurrences(of: "{name}", with: item.title)
-            .replacingOccurrences(of: "{n}", with: String(format: "%02d", frameNumber(of: item)))
-            .replacingOccurrences(of: "{stock}", with: stock.isEmpty ? "Film" : stock)
-            .replacingOccurrences(of: "{date}", with: Self.exportDateFormatter.string(from: Date()))
-        return Self.sanitizeFilenameComponent(expanded, fallback: item.title.isEmpty ? "Frame_\(frameNumber(of: item))" : item.title)
+        Self.expandFilenameTemplate(
+            exportFilenameTemplate,
+            title: item.title,
+            frameNumber: frameNumber(of: item),
+            stock: metaFilmStock,
+            dateString: Self.exportDateFormatter.string(from: Date())
+        )
     }
 
     /// Protects original loaded scan paths against accidental overwrite.
@@ -292,12 +338,13 @@ extension FilmRollViewModel {
     private struct ExportJob {
         let snapshot: FilmItem
         let stats: ChannelDensityStats
+        let rollAnalysis: RollAnalysis?
         let url: URL
         let metadata: [CFString: Any]?
     }
 
     private enum ExportOutcome: Sendable {
-        case written(URL)
+        case written(URL, UUID, Bool, SIMD3<Float>?, Bool, ChannelDensityStats?)
         case failed(URL, String)
         case cancelled
     }
@@ -311,10 +358,12 @@ extension FilmRollViewModel {
         let quality = exportQualityPercent / 100.0
         let scale = exportScalePercent / 100.0
         let firstDims = outputDimensions(for: jobs[0].0, scale: scale, ignoreCrop: false, useDraftCrop: false)
+        let activeRoll: RollAnalysis? = (useRollAnalysis && rollAnalysis.frameCount >= 2) ? rollAnalysis : nil
         var prepared: [ExportJob?] = jobs.map { item, url in
             ExportJob(
                 snapshot: item.exportSnapshot(),
                 stats: activeStats(for: item),
+                rollAnalysis: activeRoll,
                 url: url,
                 metadata: embedFilmMetadata ? exportMetadata(for: item) : nil
             )
@@ -333,6 +382,7 @@ extension FilmRollViewModel {
         exportTask = Task { [weak self] in
             var written: [URL] = []
             var failures: [String] = []
+            var anyDirtyRefined = false
             let maxConcurrent = hasHighMPFrame ? 1 : min(2, total)
 
             await withTaskGroup(of: ExportOutcome.self) { group in
@@ -346,8 +396,25 @@ extension FilmRollViewModel {
                 }
                 while let outcome = await group.next() {
                     switch outcome {
-                    case .written(let url):
+                    case .written(let url, let itemID, let snapHasBase, let snapBase, let snapLinear, let refined):
                         written.append(url)
+                        if let self, let refined,
+                           let live = self.items.first(where: { $0.id == itemID }),
+                           live.statsDirty,
+                           live.recipe.hasCustomFilmBase == snapHasBase,
+                           live.recipe.linearInput == snapLinear {
+                            let baseMatches = !snapHasBase || (
+                                snapBase != nil
+                                    && live.recipe.customFilmBaseR == snapBase?.x
+                                    && live.recipe.customFilmBaseG == snapBase?.y
+                                    && live.recipe.customFilmBaseB == snapBase?.z
+                            )
+                            if baseMatches {
+                                live.frameStats = refined
+                                live.statsDirty = false
+                                anyDirtyRefined = true
+                            }
+                        }
                     case .failed(let url, let error):
                         failures.append("\(url.lastPathComponent): \(error)")
                     case .cancelled:
@@ -370,6 +437,9 @@ extension FilmRollViewModel {
             guard let self else { return }
             self.exportTask = nil
             self.exportActivity = nil
+            if anyDirtyRefined {
+                self.recomputeRollAnalysis(refreshUIOnChange: true)
+            }
             if !written.isEmpty {
                 self.lastExportedURLs = written
             }
@@ -398,16 +468,21 @@ extension FilmRollViewModel {
                         return .failed(job.url, "source file is missing")
                     }
                     do {
-                        try MetalFilmProcessor.shared.exportProcessedImage(
+                        let r = job.snapshot.recipe
+                        let snapBase: SIMD3<Float>? = r.hasCustomFilmBase
+                            ? SIMD3<Float>(r.customFilmBaseR, r.customFilmBaseG, r.customFilmBaseB)
+                            : nil
+                        let refined = try MetalFilmProcessor.shared.exportProcessedImage(
                             item: job.snapshot,
                             activeStats: job.stats,
+                            rollAnalysis: job.rollAnalysis,
                             destinationURL: job.url,
                             format: format,
                             jpegQuality: quality,
                             scaleFactor: scale,
                             extraProperties: job.metadata
                         )
-                        return .written(job.url)
+                        return .written(job.url, job.snapshot.id, r.hasCustomFilmBase, snapBase, r.linearInput, refined)
                     } catch {
                         return .failed(job.url, error.localizedDescription)
                     }

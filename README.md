@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.jpg">
-  <img src="docs/images/hero-light.jpg" width="900" alt="Unmask film negative converter running locally in the browser with a converted 35mm Barbican Conservatory frame, live RGB histogram, and amber filmstrip rebate frames.">
+  <img src="docs/images/hero-light.jpg" width="900" alt="Unmask film negative converter running locally in the browser with a converted 35mm Barbican Conservatory frame, live RGB histogram, and Quick Export panel.">
 </picture>
 
 <br><br>
@@ -53,7 +53,7 @@
     </td>
     <td width="33%" valign="top">
       <h3>Archival exports</h3>
-      Save full-resolution <b>JPEG</b>, lossless <b>PNG</b>, or <b>16-bit TIFF</b> (sRGB ICC) with film stock, ISO, camera, lens, and notes in EXIF/IPTC.
+      Save full-resolution <b>JPEG</b>, lossless <b>PNG</b>, or <b>16-bit TIFF</b> (sRGB ICC), with film stock, ISO, camera, lens, and notes embedded in EXIF (plus IPTC on Mac).
     </td>
     <td width="33%" valign="top">
       <h3>Fast native Mac app</h3>
@@ -86,17 +86,17 @@ If you need those tools today, great open-source peers like Darktable's Negadoct
 
 ## Supported Formats
 
-- **Camera RAW:** Full sensor decoding via LibRaw (Browser Studio) and Apple RAW / ColorSync (Mac app) for Nikon (`NEF`, `NRW`), Canon (`CR3`, `CR2`), Sony (`ARW`), Fujifilm (`RAF`), `DNG` (uncompressed and 3-channel Deflate-compressed Linear DNG from VueScan, SilverFast, or Adobe DNG Converter; Apple ProRAW on Mac), Olympus (`ORF`), Panasonic (`RW2`), Pentax (`PEF`), Leica (`RWL`), Hasselblad (`3FR`, `FFF`), Phase One (`IIQ`), Sigma (`X3F`), Samsung (`SRW`), Epson (`ERF`), Leaf (`MOS`).
-- **Scanner & Standard Images:** 16-bit and 8-bit `TIFF` (uncompressed, LZW, Deflate; sRGB, ICC-tagged linear TIFFs like SilverFast HDR, and untagged γ 1.0 VueScan Raw TIFFs), `JPEG`, `PNG`, `WebP` (plus ProPhoto ICC TIFFs and `HEIC` on macOS).
+- **Camera RAW:** Full sensor decoding via LibRaw (Browser Studio) and Apple RAW / ColorSync (Mac app) for Nikon (`NEF`, `NRW`), Canon (`CR3`, `CR2`), Sony (`ARW`), Fujifilm (`RAF`), `DNG` (uncompressed and 3-channel Deflate-compressed Linear DNG from VueScan, SilverFast, or Adobe DNG Converter; Apple ProRAW on Mac), Olympus (`ORF`), Panasonic (`RW2`), Pentax (`PEF`), Leica (`RWL`), Hasselblad (`3FR`, `FFF`), Phase One (`IIQ`), Samsung (`SRW`), Epson (`ERF`), Leaf (`MOS`), plus Sigma (`X3F`) in Browser Studio.
+- **Scanner & Standard Images:** 16-bit and 8-bit `TIFF` (uncompressed, LZW, Deflate; sRGB, ICC-tagged linear TIFFs like SilverFast HDR, and untagged γ 1.0 VueScan Raw TIFFs), `JPEG`, `PNG`, `WebP` (plus ProPhoto ICC TIFFs and `HEIC`/`HEIF` on macOS).
 
-**Note on RAW & scanner files:** Nikon Z8/Z9/Zf/Z6 III scans should be saved as Lossless Compressed `NEF` rather than proprietary `HE`/`HE*`. In both the Browser Studio and native Mac app, uncompressed and 3-channel Deflate-compressed Linear DNGs work alongside 8/16-bit sRGB TIFFs, ICC-tagged linear TIFFs (auto-detected, e.g. SilverFast HDR), and untagged 16-bit VueScan Raw TIFFs via the **Linear input (γ 1.0)** toggle inside Fine-Tune.
+**Note on RAW & scanner files:** Nikon Z8/Z9/Zf/Z6 III scans should be saved as Lossless Compressed `NEF` rather than proprietary `HE`/`HE*`. In both Browser Studio and the native Mac app, uncompressed and 3-channel Deflate-compressed Linear DNGs work alongside 8/16-bit sRGB TIFFs, ICC-tagged linear TIFFs (auto-detected, e.g. SilverFast HDR), and untagged 16-bit VueScan Raw TIFFs via the **Linear input (γ 1.0)** toggle (under **Fine-tune Tone & Colour** in Browser Studio, or **1-Click Conversion** on Mac).
 
 ---
 
 ## Installing on macOS
 
 1. Download [Unmask-AppleSilicon.dmg](https://github.com/NomYap/unmask/releases/latest/download/Unmask-AppleSilicon.dmg), open it, and drag `Unmask.app` into `/Applications`.
-2. Because Unmask is free and not notarised through a paid Apple Developer account, macOS blocks the first launch. Open it once, then go to **System Settings -> Privacy & Security** and click **Open Anyway**.
+2. Because Unmask is free and not notarised through a paid Apple Developer account, macOS blocks the first launch. Open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
 3. Alternatively, run this once in Terminal:
 
 ```zsh
@@ -112,9 +112,10 @@ xattr -cr /Applications/Unmask.app
 
 | Action | Browser Studio (`unmaskfilm.com`) | macOS App (`Unmask.app`) |
 |---|---|---|
+| Open / Import Scans | **Open Scans** button or drag & drop | `⌘O` or drag & drop |
 | Previous / Next Frame | `←` / `→` (`⇧` extends selection) | `←` / `→` (`⇧` extends selection) |
 | Multi-select / Select All | `⌘`/`Ctrl`-click, `⇧`-click / `⌥⌘A` (`Ctrl+Alt+A`) | `⌘`-click, `⇧`-click / `⌥⌘A` |
-| Before / After Negative | `\` or **Before / After** button | `\` or `⌘\` |
+| Before / After · Toggle Conversion | `\` or **Before / After** button | `\` / `⌘\` (compare) · `⌘I` (toggle) |
 | Focus Loupe / Zoom | `Z` (`Fit / 100% / 200%`), `0` (Fit), double-click | `⌘+` / `⌘-` / `⌘0` |
 | Crop & Straighten Frame | `C` (`Enter` applies, `Esc` cancels) | `C` (`Enter` applies, `Esc` cancels) |
 | Flip Horizontal | `H` | `H` |
@@ -122,10 +123,10 @@ xattr -cr /Applications/Unmask.app
 | Pick Neutral White Balance | `W` (`Esc` cancels) | `W` (`Esc` cancels) |
 | Pick Film Base | Toolbar button (`Esc` cancels) | `⇧⌘B` (`Esc` cancels) |
 | Fullscreen Darkroom | `F` (`Esc` exits) | `⌃⌘F` |
-| Undo / Redo | `⌘Z` / `⇧⌘Z` (`Ctrl+Z` / `Ctrl+Y`) | `⌘Z` / `⇧⌘Z` |
-| Copy / Paste / Sync Settings | `⇧⌘C` / `⇧⌘V` / `⇧⌘S` | `⇧⌘C` / `⇧⌘V` / `⇧⌘S` |
+| Undo / Redo | `⌘Z` / `⇧⌘Z` (`Ctrl+Z` / `Ctrl+Shift+Z` or `Ctrl+Y`) | `⌘Z` / `⇧⌘Z` |
+| Copy / Paste / Sync Settings | `⇧⌘C` / `⇧⌘V` / `⇧⌘S` (`Ctrl+Shift+C` / `Ctrl+Shift+V` / `Ctrl+Shift+S`) | `⇧⌘C` / `⇧⌘V` / `⇧⌘S` |
 | Remove Selected Frames | `⌘⌫` (`Ctrl+Backspace`) | `⌘⌫` |
-| Reset Single Slider | Double-click slider label | Double-click slider label |
+| Reset Single Slider / All Sliders | Double-click slider label / **Reset** button | Double-click slider label / `⇧⌘R` |
 | Export Current / Batch | `⌘E` / `⇧⌘E` (`Ctrl+E` / `Ctrl+Shift+E`) | `⌘E` / `⇧⌘E` |
 | Toggle Roll Analysis | **Roll Analysis** button | `⌥⌘R` |
 | Match Reference Positive | - | `⌥⌘M` |

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a Security Vulnerability Privately
+    url: https://github.com/NomYap/unmask/security/advisories/new
+    about: Please report parser, CSP, or app security issues privately here rather than in a public issue.

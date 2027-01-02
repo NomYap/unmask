@@ -607,13 +607,20 @@ public enum RollAnalyzer {
         refWidth: Int,
         refHeight: Int,
         refPixelsSRGBA: [Float],
-        base: SIMD3<Float>
+        base: SIMD3<Float>,
+        linearInput: Bool = false
     ) -> (exponents: SIMD3<Float>, levels: SIMD3<Float>) {
         var outExps = SIMD3<Float>(3.5, 1.5, 1.45)
         var outLevels = SIMD3<Float>(0.025, 0.032, 0.035)
         guard negWidth > 0, negHeight > 0, negPixelsSRGBA.count >= negWidth * negHeight * 4,
               refWidth > 0, refHeight > 0, refPixelsSRGBA.count >= refWidth * refHeight * 4 else {
             return (outExps, outLevels)
+        }
+
+        @inline(__always)
+        func negToLin(_ c: Float) -> Float {
+            guard c.isFinite else { return 0.0 }
+            return linearInput ? max(c, 0.0) : max(srgbToLin(c), 0.0)
         }
 
         var negCh: [[Float]] = [[], [], []]
@@ -627,9 +634,9 @@ public enum RollAnalyzer {
         for y in stride(from: ny0, to: ny1, by: nStep) {
             for x in stride(from: nx0, to: nx1, by: nStep) {
                 let i = (y * negWidth + x) * 4
-                negCh[0].append(max(srgbToLin(negPixelsSRGBA[i]), 1e-5))
-                negCh[1].append(max(srgbToLin(negPixelsSRGBA[i + 1]), 1e-5))
-                negCh[2].append(max(srgbToLin(negPixelsSRGBA[i + 2]), 1e-5))
+                negCh[0].append(max(negToLin(negPixelsSRGBA[i]), 1e-5))
+                negCh[1].append(max(negToLin(negPixelsSRGBA[i + 1]), 1e-5))
+                negCh[2].append(max(negToLin(negPixelsSRGBA[i + 2]), 1e-5))
             }
         }
 

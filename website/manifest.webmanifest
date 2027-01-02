@@ -1,7 +1,7 @@
 {
   "name": "Unmask · Film Negative Converter",
   "short_name": "Unmask",
-  "description": "Free, open-source 100% local film negative to positive converter for C-41 and B&W camera scans (RAW, TIFF, JPEG, PNG, WebP).",
+  "description": "Turn 35mm and 120 C-41 and B&W film scans (RAW, 16-bit TIFF, JPEG) into natural positives locally in your browser.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -11,7 +11,7 @@
   "icons": [
     {
       "src": "/assets/favicon.png",
-      "sizes": "64x64",
+      "sizes": "96x96",
       "type": "image/png",
       "purpose": "any"
     },

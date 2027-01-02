@@ -120,6 +120,10 @@ public final class FilmItem: Identifiable, ObservableObject {
     /// Per-frame analyzed optical density statistics
     @Published public var frameStats: ChannelDensityStats
 
+    /// True when `frameStats` was recomputed from the 512px `analysisPixelsRGBA` while `fullPixelsRGBA` was evicted,
+    /// and should be refined on full pixels upon `ensureFullPixels` reload or full-res export.
+    public var statsDirty: Bool
+
     /// Non-destructive editing recipe
     @Published public var recipe: FilmEditRecipe
 
@@ -143,6 +147,7 @@ public final class FilmItem: Identifiable, ObservableObject {
         analysisHeight: Int,
         analysisPixelsRGBA: [Float],
         frameStats: ChannelDensityStats = ChannelDensityStats(),
+        statsDirty: Bool = false,
         recipe: FilmEditRecipe = FilmEditRecipe()
     ) {
         self.id = id
@@ -161,6 +166,7 @@ public final class FilmItem: Identifiable, ObservableObject {
         self.analysisHeight = analysisHeight
         self.analysisPixelsRGBA = analysisPixelsRGBA
         self.frameStats = frameStats
+        self.statsDirty = statsDirty
         self.recipe = recipe
     }
 
@@ -224,6 +230,7 @@ public final class FilmItem: Identifiable, ObservableObject {
             analysisHeight: analysisHeight,
             analysisPixelsRGBA: analysisPixelsRGBA,
             frameStats: frameStats,
+            statsDirty: statsDirty,
             recipe: overrideRecipe ?? recipe
         )
     }
@@ -248,6 +255,7 @@ public final class FilmItem: Identifiable, ObservableObject {
             analysisHeight: analysisHeight,
             analysisPixelsRGBA: analysisPixelsRGBA,
             frameStats: frameStats,
+            statsDirty: statsDirty,
             recipe: overrideRecipe ?? recipe
         )
     }
@@ -277,6 +285,7 @@ public final class FilmItem: Identifiable, ObservableObject {
             analysisHeight: analysisHeight,
             analysisPixelsRGBA: keepPixels ? analysisPixelsRGBA : [],
             frameStats: frameStats,
+            statsDirty: statsDirty,
             recipe: exportRecipe
         )
     }

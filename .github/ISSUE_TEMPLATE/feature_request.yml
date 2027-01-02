@@ -1,0 +1,30 @@
+name: Feature or Workflow Idea
+description: Have an idea that would make scanning rolls easier while keeping Unmask calm and uncluttered?
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem or workflow friction would this solve?
+      placeholder: "e.g. When scanning a full roll of 120 frames..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How would you expect it to work?
+      placeholder: "Optional notes on a control, shortcut, or workflow that would feel natural."
+    validations:
+      required: false
+
+  - type: dropdown
+    id: target_platform
+    attributes:
+      label: Target platform
+      options:
+        - Both Browser & Mac App
+        - Browser Studio only
+        - Mac App only
+    validations:
+      required: false

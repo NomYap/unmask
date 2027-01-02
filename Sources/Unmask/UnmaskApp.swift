@@ -7,7 +7,8 @@ final class UnmaskAppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         FilmRollViewModel.shared.importURLs(urls)
         NSApplication.shared.activate(ignoringOtherApps: true)
-        NSApplication.shared.windows.first?.makeKeyAndOrderFront(nil)
+        (NSApplication.shared.windows.first(where: { $0.canBecomeMain }) ?? NSApplication.shared.windows.first)?
+            .makeKeyAndOrderFront(nil)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -674,6 +675,47 @@ public struct UnmaskApp: App {
             exit(1)
         }
 
+        // Verify .webp and .heif native extension support, case-insensitive template tokens, and linearInput reference fit
+        guard RAWDecoder.supportedAllExtensions.contains("webp"),
+              RAWDecoder.supportedAllExtensions.contains("heif"),
+              !RAWDecoder.supportedRAWExtensions.contains("webp"),
+              !RAWDecoder.supportedRAWExtensions.contains("heif") else {
+            print("SELF-TEST FAILED: .webp / .heif missing from supportedAllExtensions")
+            exit(1)
+        }
+        let expandedName = FilmRollViewModel.expandFilenameTemplate(
+            "{N}_{NAME}_{Stock}_{DATE}",
+            title: "Scan_{date}",
+            frameNumber: 7,
+            stock: "Portra 400",
+            dateString: "2027-01-02"
+        )
+        guard expandedName == "07_Scan_{date}_Portra 400_2027-01-02" else {
+            print("SELF-TEST FAILED: case-insensitive filename template expansion mismatch: \(expandedName)")
+            exit(1)
+        }
+        let linPixels: [Float] = pixels.enumerated().map { idx, v in
+            (idx % 4 == 3) ? 1.0 : RollAnalyzer.srgbToLin(v)
+        }
+        let fitBase = SIMD3<Float>(stats.baseR, stats.baseG, stats.baseB)
+        let fitSrgb = RollAnalyzer.fitExponentsFromReference(
+            negWidth: w, negHeight: h, negPixelsSRGBA: pixels,
+            refWidth: w, refHeight: h, refPixelsSRGBA: pixels,
+            base: fitBase, linearInput: false
+        )
+        let fitLin = RollAnalyzer.fitExponentsFromReference(
+            negWidth: w, negHeight: h, negPixelsSRGBA: linPixels,
+            refWidth: w, refHeight: h, refPixelsSRGBA: pixels,
+            base: fitBase, linearInput: true
+        )
+        let dExp = fitSrgb.exponents - fitLin.exponents
+        let dLvl = fitSrgb.levels - fitLin.levels
+        guard max(abs(dExp.x), max(abs(dExp.y), abs(dExp.z))) < 1e-4,
+              max(abs(dLvl.x), max(abs(dLvl.y), abs(dLvl.z))) < 1e-5 else {
+            print("SELF-TEST FAILED: fitExponentsFromReference linearInput parity mismatch")
+            exit(1)
+        }
+
         // Verify About panel attributed credits contain all 4 clickable URLs
         let credits = Self.buildAboutCredits()
         var foundLinks = Set<String>()
@@ -720,13 +762,36 @@ public struct UnmaskApp: App {
                 lens: "50mm f/1.4",
                 notes: "Ilford HP5 · café"
             )
-            try MetalFilmProcessor.shared.exportProcessedImage(
-                item: croppedItem,
-                activeStats: testItem.frameStats,
+            let dirtySnap = FilmItem(
+                id: croppedItem.id,
+                sourceURL: nil,
+                title: croppedItem.title,
+                isSyntheticSample: true,
+                fileFormatBadge: croppedItem.fileFormatBadge,
+                dimensionsDescription: croppedItem.dimensionsDescription,
+                fullWidth: croppedItem.fullWidth,
+                fullHeight: croppedItem.fullHeight,
+                fullPixelsRGBA: croppedItem.fullPixelsRGBA,
+                analysisWidth: croppedItem.analysisWidth,
+                analysisHeight: croppedItem.analysisHeight,
+                analysisPixelsRGBA: croppedItem.analysisPixelsRGBA,
+                frameStats: ChannelDensityStats(),
+                statsDirty: true,
+                recipe: croppedItem.recipe
+            )
+            let refinedExportStats = try MetalFilmProcessor.shared.exportProcessedImage(
+                item: dirtySnap,
+                activeStats: ChannelDensityStats(),
                 destinationURL: testExportURL,
                 format: .tiff16,
                 extraProperties: extraProps
             )
+            guard let refinedExportStats,
+                  abs(refinedExportStats.medianG - testItem.frameStats.medianG) < 1e-5 else {
+                cleanupExports()
+                print("SELF-TEST FAILED: statsDirty export refinement did not match full-buffer stats")
+                exit(1)
+            }
             try MetalFilmProcessor.shared.exportProcessedImage(
                 item: croppedItem,
                 activeStats: applied,
@@ -1197,7 +1262,7 @@ public struct UnmaskApp: App {
                 Button("Clear Roll") {
                     viewModel.clearAllItems()
                 }
-                .disabled(viewModel.items.isEmpty)
+                .disabled(viewModel.items.isEmpty || viewModel.isImporting)
             }
 
             CommandGroup(replacing: .undoRedo) {

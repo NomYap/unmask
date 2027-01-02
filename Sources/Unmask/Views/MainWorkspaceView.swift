@@ -276,11 +276,15 @@ public struct MainWorkspaceView: View {
             .help("Apply crop (Enter)")
 
             if viewModel.items.count >= 2 {
-                Button("Apply to Roll") {
+                Button(viewModel.multiSelectionCount > 1
+                       ? "Apply to \(viewModel.multiSelectionCount) Selected"
+                       : "Apply to Roll") {
                     viewModel.applyCropToRoll()
                 }
                 .buttonStyle(DarkroomButtonStyle(role: .neutral, compact: true))
-                .help("Use this crop on every frame in the roll")
+                .help(viewModel.multiSelectionCount > 1
+                      ? "Use this crop and tilt on the selected frames"
+                      : "Use this crop and tilt on every frame in the roll")
             }
 
             Button("Reset Crop") {

@@ -797,12 +797,13 @@ function extractJsStringLiterals(src) {
   return literals;
 }
 
-test("Editorial copy hygiene: zero em dashes across website, manifest, llms.txt, and README.md", () => {
+test("Editorial copy hygiene: zero em dashes across website, manifest, llms.txt, issue templates, and README.md", () => {
   const emDashRe = /\u2014|&mdash;|&#8212;|&#x2014;/i;
 
   const targets = [
     ["website/index.html", path.join(WEBSITE, "index.html")],
     ["website/404.html", path.join(WEBSITE, "404.html")],
+    ["website/404.js", path.join(WEBSITE, "404.js")],
     ["website/manifest.webmanifest", path.join(WEBSITE, "manifest.webmanifest")],
     ["website/llms.txt", path.join(WEBSITE, "llms.txt")],
     ["website/styles.css", path.join(WEBSITE, "styles.css")],
@@ -811,6 +812,9 @@ test("Editorial copy hygiene: zero em dashes across website, manifest, llms.txt,
     ["website/app-export.js", path.join(WEBSITE, "app-export.js")],
     ["website/app.js", path.join(WEBSITE, "app.js")],
     ["README.md", path.join(ROOT, "README.md")],
+    [".github/ISSUE_TEMPLATE/bug_report.yml", path.join(ROOT, ".github", "ISSUE_TEMPLATE", "bug_report.yml")],
+    [".github/ISSUE_TEMPLATE/feature_request.yml", path.join(ROOT, ".github", "ISSUE_TEMPLATE", "feature_request.yml")],
+    [".github/ISSUE_TEMPLATE/config.yml", path.join(ROOT, ".github", "ISSUE_TEMPLATE", "config.yml")],
   ];
 
   for (const [label, fullPath] of targets) {
@@ -824,7 +828,7 @@ test("Editorial copy hygiene: zero em dashes across website, manifest, llms.txt,
   }
 
   let totalLiterals = 0;
-  for (const appFile of ["app-state.js", "app-viewport.js", "app-export.js", "app.js"]) {
+  for (const appFile of ["app-state.js", "app-viewport.js", "app-export.js", "app.js", "404.js"]) {
     const src = fs.readFileSync(path.join(WEBSITE, appFile), "utf8");
     const strings = extractJsStringLiterals(src);
     totalLiterals += strings.length;
@@ -840,7 +844,7 @@ test("Editorial copy hygiene: zero em dashes across website, manifest, llms.txt,
   assert.ok(totalLiterals > 50, "expected to scan app*.js string literals");
 });
 
-test("PWA manifest hygiene: zero em dashes and Direction B #F3F3F5 theme/background colors", () => {
+test("PWA manifest hygiene: zero em dashes, Direction B #F3F3F5 colors, and exact PNG icon dimensions", () => {
   const raw = fs.readFileSync(path.join(WEBSITE, "manifest.webmanifest"), "utf8");
   const emDashRe = /\u2014|&mdash;|&#8212;|&#x2014;/i;
   assert.equal(raw.match(emDashRe), null, "manifest.webmanifest must contain zero em dashes");
@@ -849,6 +853,27 @@ test("PWA manifest hygiene: zero em dashes and Direction B #F3F3F5 theme/backgro
   assert.equal(manifest.background_color.toUpperCase(), "#F3F3F5", "manifest background_color must be Direction B #F3F3F5");
   assert.equal(manifest.theme_color.toUpperCase(), "#F3F3F5", "manifest theme_color must be Direction B #F3F3F5");
   assert.equal(manifest.name.match(emDashRe), null, "manifest.name must contain zero em dashes");
+
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 5, "manifest must declare >= 5 icons");
+  const favEntry = manifest.icons.find((ic) => ic.src && ic.src.endsWith("/favicon.png"));
+  assert.ok(favEntry, "manifest.icons must include /assets/favicon.png");
+  assert.equal(favEntry.sizes, "96x96", "manifest favicon.png sizes must match 96x96 PNG");
+
+  for (const ic of manifest.icons) {
+    if (!ic.src || !ic.src.endsWith(".png")) continue;
+    const pngPath = path.join(WEBSITE, ic.src.replace(/^\/+/, ""));
+    assert.ok(fs.existsSync(pngPath), `manifest icon ${ic.src} must exist on disk`);
+    const buf = fs.readFileSync(pngPath);
+    assert.ok(
+      buf.byteLength >= 24 &&
+        buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47,
+      `${ic.src} must have valid PNG header`
+    );
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    const w = dv.getUint32(16, false);
+    const h = dv.getUint32(20, false);
+    assert.equal(ic.sizes, `${w}x${h}`, `manifest icon ${ic.src} sizes ("${ic.sizes}") must match actual PNG ${w}x${h}`);
+  }
 });
 
 // Recursively collect text files for clean-room hygiene scanning
@@ -1765,4 +1790,103 @@ test("decodeTIFF: ICC linear auto-detect, 16-bit Deflate+Predictor=2 SubIFD Line
     /compressed DNG variant is not supported/i,
     "Lossy YCbCr primary SubIFD must be rejected rather than silently decoding IFD0 RGB thumbnail"
   );
+});
+
+test("Mobile roll-layout & malformed TIFF hardening: styles.css minmax(0,1fr) guard and decodeTIFF count=0 / count=15M bounds", async () => {
+  // 1. Mobile & tablet multi-frame roll layout blowout guard (styles.css)
+  const css = fs.readFileSync(path.join(WEBSITE, "styles.css"), "utf8");
+  const stageColMatch = css.match(/(?:^|\n)\.stage-col\s*\{([^}]*)\}/);
+  assert.ok(stageColMatch && /min-width\s*:\s*0\s*;/.test(stageColMatch[1]), ".stage-col must set min-width: 0");
+
+  const inspectorColMatch = css.match(/(?:^|\n)\.inspector-col\s*\{([^}]*)\}/);
+  assert.ok(inspectorColMatch && /min-width\s*:\s*0\s*;/.test(inspectorColMatch[1]), ".inspector-col must set min-width: 0");
+
+  const mobileMediaIdx = css.indexOf("@media (max-width: 960px)");
+  assert.ok(mobileMediaIdx >= 0, "styles.css must define @media (max-width: 960px)");
+  const mobileSlice = css.slice(mobileMediaIdx, mobileMediaIdx + 500);
+  const mobileStudioBody = mobileSlice.match(/\.studio-body\s*\{([^}]*)\}/);
+  assert.ok(
+    mobileStudioBody && /grid-template-columns\s*:\s*minmax\(\s*0\s*,\s*1fr\s*\)/.test(mobileStudioBody[1]),
+    "@media (max-width: 960px) .studio-body must use grid-template-columns: minmax(0, 1fr)"
+  );
+
+  // 2. decodeTIFF malformed tag count=0 and huge count=15_000_000 fast null rejection (< 10 ms, zero NaNs)
+  const { C } = loadWebModules();
+  const dummyStrip = new Uint8Array(4 * 4 * 3);
+
+  // Case A: ImageWidth (tag 256) with count = 0
+  const zeroWidthBuf = buildCustomTiff({
+    ifd0Entries: [
+      { tag: 256, type: 4, count: 0, val: 0 },
+      { tag: 257, type: 4, count: 1, val: 4 },
+      { tag: 258, type: 3, count: 3, bytes: packU16LE([8, 8, 8]) },
+      { tag: 259, type: 3, count: 1, val: 1 },
+      { tag: 262, type: 3, count: 1, val: 2 },
+      { tag: 273, type: 4, count: 1, val: 0 },
+      { tag: 277, type: 3, count: 1, val: 3 },
+      { tag: 278, type: 4, count: 1, val: 4 },
+      { tag: 279, type: 4, count: 1, val: dummyStrip.byteLength },
+      { tag: 284, type: 3, count: 1, val: 1 },
+    ],
+    ifd0Strip: dummyStrip,
+  });
+  let t0 = performance.now();
+  const resZeroW = await C.decodeTIFF(zeroWidthBuf);
+  let dt = performance.now() - t0;
+  assert.equal(resZeroW, null, "ImageWidth count=0 must return null");
+  assert.ok(dt < 10, `ImageWidth count=0 must reject in < 10 ms (took ${dt.toFixed(2)} ms)`);
+
+  // Case B: SamplesPerPixel (tag 277) and BitsPerSample (tag 258) with count = 0
+  const zeroSppBuf = buildCustomTiff({
+    ifd0Entries: [
+      { tag: 256, type: 4, count: 1, val: 4 },
+      { tag: 257, type: 4, count: 1, val: 4 },
+      { tag: 258, type: 3, count: 0, val: 0 },
+      { tag: 259, type: 3, count: 1, val: 1 },
+      { tag: 262, type: 3, count: 1, val: 2 },
+      { tag: 273, type: 4, count: 1, val: 0 },
+      { tag: 277, type: 3, count: 0, val: 0 },
+      { tag: 278, type: 4, count: 1, val: 4 },
+      { tag: 279, type: 4, count: 1, val: dummyStrip.byteLength },
+      { tag: 284, type: 3, count: 1, val: 1 },
+    ],
+    ifd0Strip: dummyStrip,
+  });
+  t0 = performance.now();
+  const resZeroSpp = await C.decodeTIFF(zeroSppBuf);
+  dt = performance.now() - t0;
+  assert.equal(resZeroSpp, null, "SamplesPerPixel/BitsPerSample count=0 must return null (zero NaNs)");
+  assert.ok(dt < 10, `SamplesPerPixel count=0 must reject in < 10 ms (took ${dt.toFixed(2)} ms)`);
+
+  // Case C: Malformed 16 MB TIFF with StripOffsets (tag 273, type=1 BYTE) count = 15_000_000 inside bounds
+  const hugeAb = new ArrayBuffer(15_000_256);
+  const hdv = new DataView(hugeAb);
+  const hu8 = new Uint8Array(hugeAb);
+  hu8[0] = 0x49; hu8[1] = 0x49;
+  hdv.setUint16(2, 42, true);
+  hdv.setUint32(4, 8, true);
+  const hugeTags = [
+    [256, 4, 1, 4],
+    [257, 4, 1, 4],
+    [259, 3, 1, 1],
+    [262, 3, 1, 2],
+    [273, 1, 15_000_000, 160], // 15M BYTE array pointing inside buffer
+    [277, 3, 1, 3],
+    [279, 4, 1, 48],
+  ];
+  hdv.setUint16(8, hugeTags.length, true);
+  for (let i = 0; i < hugeTags.length; i++) {
+    const [tag, type, count, val] = hugeTags[i];
+    const ep = 10 + i * 12;
+    hdv.setUint16(ep, tag, true);
+    hdv.setUint16(ep + 2, type, true);
+    hdv.setUint32(ep + 4, count, true);
+    if (type === 3 && count === 1) hdv.setUint16(ep + 8, val, true);
+    else hdv.setUint32(ep + 8, val, true);
+  }
+  t0 = performance.now();
+  const resHugeCount = await C.decodeTIFF(hugeAb);
+  dt = performance.now() - t0;
+  assert.equal(resHugeCount, null, "StripOffsets count=15_000_000 must return null");
+  assert.ok(dt < 10, `count=15_000_000 must reject in < 10 ms without 15M-array allocation (took ${dt.toFixed(2)} ms)`);
 });
